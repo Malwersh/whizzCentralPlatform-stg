@@ -15,6 +15,7 @@ const tables = {
   platform: 'wizz-production-MerchantPlatform',
   businesses: 'wizz-production-Merchants',
   lifecycle: 'wizz-production-AccountDeletion',
+  wallets: 'wizz-production-Wallets',
 };
 const onboardingKey = 'OPERATIONAL_SETTINGS#MERCHANT_ONBOARDING';
 const identifier = value => typeof value === 'string' && /^[a-z0-9_-]{1,128}$/i.test(value);

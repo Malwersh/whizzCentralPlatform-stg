@@ -43,13 +43,14 @@ export function exportSalesReport(report:{businessId:string;period:ReturnType<ty
  if(Buffer.byteLength(csv,'utf8')>512000)fail('REPORT_TOO_LARGE',413);
  return {...report,csv,filename:`branch-sales-report-${report.period.from}-${report.period.to}.csv`,generatedAt};
 }
-export async function merchantSalesReport(businessId:string,period:ReturnType<typeof statementPeriod>){
+export async function merchantSalesReport(businessId:string,period:ReturnType<typeof statementPeriod>,
+ ordersTable = 'WizzOrders', database:Pick<typeof docClient, 'send'> = docClient){
  const names=Object.fromEntries(salesFields.map((k,i)=>['#f'+i,k]));
  const rows:Record<string,any>[]=[],seen=new Set<string>();let cursor:Record<string,any>|undefined;
  // Bounded Staging bridge: complete the base-table read or return no report.
  // A status GSI or paginated UI list cannot prove coverage of legacy storeId rows.
  for(let page=0;page<12;page++){
-  const result=await docClient.send(new ScanCommand({TableName:'WizzOrders',ConsistentRead:true,Limit:250,ProjectionExpression:Object.keys(names).join(','),ExpressionAttributeNames:names,FilterExpression:'#f1=:meta AND (#f2=:branch OR #f3=:branch OR #f4=:branch) AND #f5>=:start AND #f5<:end',ExpressionAttributeValues:{':meta':'META',':branch':businessId,':start':period.start,':end':period.endExclusive},...(cursor?{ExclusiveStartKey:cursor}:{})}));
+  const result=await database.send(new ScanCommand({TableName:ordersTable,ConsistentRead:true,Limit:250,ProjectionExpression:Object.keys(names).join(','),ExpressionAttributeNames:names,FilterExpression:'#f1=:meta AND (#f2=:branch OR #f3=:branch OR #f4=:branch) AND #f5>=:start AND #f5<:end',ExpressionAttributeValues:{':meta':'META',':branch':businessId,':start':period.start,':end':period.endExclusive},...(cursor?{ExclusiveStartKey:cursor}:{})}));
   for(const row of result.Items||[]){
    let merchantIsParty=false;
    if(row.financialSnapshot!==undefined){try{

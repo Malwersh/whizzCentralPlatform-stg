@@ -30,7 +30,7 @@ def build():
     ]
     inherited.extend([
         dynamodb('PlatformStaff', 'GetItem', ('DISCOUNT_FUNDING#*', 'OPERATIONAL_SETTINGS#MERCHANT_STAFF_PERMISSIONS')),
-        dynamodb('MerchantPlatform', 'GetItem', ('BRANCH#*',)),
+        dynamodb('MerchantPlatform', 'GetItem', ('BRANCH#*', 'COMMERCIAL_AGREEMENT#*')),
         dynamodb('MerchantPlatform', 'Query', ('BRANCH#*',)),
         allow('dynamodb:Query', table('WalletNotifications/index/PendingDelivery'), leading(['COMMERCIAL_PENDING'])),
     ])

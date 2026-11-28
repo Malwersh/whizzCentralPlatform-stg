@@ -126,7 +126,10 @@ def build():
         })
         add(label + 'Function', 'AWS::Lambda::Function', {
             'FunctionName': name, 'Runtime': 'nodejs22.x', 'Handler': 'index.' + label.lower(),
-            'Role': attr(label + 'Role', 'Arn'), 'Environment': {'Variables': environment},
+            'Role': attr(label + 'Role', 'Arn'), 'Environment': {'Variables': {
+                **environment,
+                **({'BOOTSTRAP_COMPANY_CASHBOX_APPROVAL_LIMIT_IQD': '1000000'} if label == 'Staff' else {}),
+            }},
             'MemorySize': 512, 'Timeout': 28, 'LoggingConfig': {'LogGroup': ref(label + 'Log')},
             'Code': {'S3Bucket': BUCKET, 'S3Key': ref('ArtifactKey'), 'S3ObjectVersion': ref('ArtifactVersion')},
         })

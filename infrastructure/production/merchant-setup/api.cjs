@@ -6,6 +6,9 @@ const { createMenuVersionService } = require('../../../../whizzMerchants-stg/bac
 const { validSchedule, schedule } = require('../../../../whizzMerchants-stg/backend/functions/business/branch_readiness');
 const { createService: branchDrafts } = require('../merchant-branches/branch-drafts.cjs');
 
+const reception = require('../../../../whizzMerchants-stg/backend/functions/shared/order-reception');
+const notificationSound = require('../../../../whizzMerchants-stg/backend/functions/shared/notification-sound-policy');
+
 const path = '/auth/branch-setup';
 const tables = Object.freeze({
   platform: 'wizz-production-MerchantPlatform', products: 'wizz-production-Products',
@@ -13,7 +16,14 @@ const tables = Object.freeze({
   hours: 'wizz-production-WorkingHours', deletion: 'wizz-production-AccountDeletion', staff: 'wizz-production-PlatformStaff',
 });
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const actionNames = new Set(['category', 'product', 'hours', 'publish', 'rollback', 'activate']);
+const receptionActions = new Set(['set_order_reception', 'pause_orders', 'set_online']);
+const actionNames = new Set(['category', 'product', 'hours', 'publish', 'rollback', 'activate', 'profile', ...receptionActions]);
+const receptionOptions = Object.freeze({
+  tables: { businesses: tables.businesses, queue: 'wizz-production-WalletLifecycle', audit: tables.platform },
+  enabled: process.env.MERCHANT_RESPONSE_MODE === 'REQUIRED',
+  allowOnline: true,
+  readSounds: db => notificationSound.read(db, tables.staff),
+});
 const id = v => typeof v === 'string' && /^[\w-]{1,150}$/.test(v);
 const uuid = v => typeof v === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(v);
 const fail = (code, status = 400) => Object.assign(new Error(code), { status });
@@ -43,7 +53,7 @@ function payload(event) {
     if (!input || Array.isArray(input) || !id(input.businessId)) throw Error();
     const fields = event.httpMethod === 'GET' ? ['businessId', 'view'] : ['businessId', 'action', 'version', 'requestId', 'data'];
     if (Object.keys(input).some(k => !fields.includes(k))) throw Error();
-    if (input.view !== undefined && input.view !== 'readiness') throw Error();
+    if (input.view !== undefined && !['readiness', 'order-reception'].includes(input.view)) throw Error();
     if (event.httpMethod === 'POST' && (!actionNames.has(input.action) || !uuid(input.requestId))) throw Error();
   } catch { throw fail('INVALID_SETUP_REQUEST'); }
   return input;
@@ -190,6 +200,45 @@ async function saveHours(db, b, input) {
   return output;
 }
 
+async function savePublicProfile(db, branch, input) {
+  const data = input.data;
+  if (data && Object.keys(data).join(',') === 'businessPhotoUrl') {
+    const prefix = 'https://kpieztr34c.execute-api.us-east-1.amazonaws.com/production/media/merchants/' +
+      branch.businessId + '/product-images/';
+    const photo = data.businessPhotoUrl;
+    if (typeof photo !== 'string' || !photo.startsWith(prefix) ||
+        !/^[a-f0-9-]{36}\.(jpg|png)$/.test(photo.slice(prefix.length))) throw fail('INVALID_BRANCH_PHOTO');
+    return writePublicProfile(db, branch, input, 'businessPhotoUrl=:photo', { ':photo': photo });
+  }
+  if (!data || Object.keys(data).sort().join(',') !== 'description,website' ||
+      typeof data.description !== 'string' || typeof data.website !== 'string') throw fail('INVALID_BRANCH_PROFILE');
+  const description = data.description.trim(), website = data.website.trim();
+  if (description.length > 2000 || website.length > 500) throw fail('INVALID_BRANCH_PROFILE');
+  if (website) {
+    let url;
+    try { url = new URL(website); } catch { throw fail('INVALID_BRANCH_WEBSITE'); }
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
+        !/^https?:\/\//i.test(website) || /\s/.test(website)) throw fail('INVALID_BRANCH_WEBSITE');
+  }
+  return writePublicProfile(db, branch, input, 'description=:description, website=:website',
+    { ':description': description, ':website': website });
+}
+
+async function writePublicProfile(db, branch, input, fields, values) {
+  if (typeof input.version !== 'string' || input.version !== branch.updatedAt) throw fail('VERSION_OR_STATE_CONFLICT', 409);
+  const now = Date.now(), updatedAt = new Date(now).toISOString();
+  const output = { saved: true, updatedAt };
+  await mutate(db, branch, input, output, [{ Update: {
+    TableName: tables.businesses, Key: branchKey(branch),
+    UpdateExpression: 'SET ' + fields + ', updatedAt=:at',
+    ConditionExpression: branchState + ' AND updatedAt=:old AND attribute_not_exists(orderIntakeDeletionRequestId) AND ' +
+      '((attribute_not_exists(orderIntakeTransferRequestId) AND attribute_not_exists(orderIntakeTransferExpiresAt)) OR orderIntakeTransferExpiresAt<=:now)',
+    ExpressionAttributeNames: { '#state': 'status' },
+    ExpressionAttributeValues: { ...branchValues(branch.ownerId), ...values, ':at': updatedAt, ':old': branch.updatedAt, ':now': now },
+  } }], true);
+  return output;
+}
+
 async function readiness(db, b, active, regions) {
   const missing = [];
   if (b.platformSuspended || b.ordersBlocked) missing.push('APPROVAL');
@@ -270,6 +319,17 @@ function createApi({ db, authenticate, regions }) {
           b.isDeleted || b.deletedAt || b.deletionRequestId) throw fail('BRANCH_UNAVAILABLE', 404);
       const closing = await Promise.all(accountKeys(sub, b.businessId).map(pk => read(db, tables.deletion, { pk, sk: 'META' })));
       if (closing.some(Boolean)) throw fail('BRANCH_UNAVAILABLE', 409);
+      if (input.view === 'order-reception' || receptionActions.has(input.action)) {
+        if (input.action && (!input.data || typeof input.data !== 'object' || Array.isArray(input.data) ||
+            Object.hasOwn(input.data, 'action') || Object.hasOwn(input.data, 'baseRevision'))) throw fail('INVALID_RECEPTION_REQUEST');
+        const receptionInput = input.action
+          ? { ...input.data, action: input.action, baseRevision: input.version }
+          : { action: 'read_order_reception' };
+        const guards = authorization(sub, b);
+        if (!input.action) guards.push(branchCheck(b));
+        return reply(200, await reception.execute(db, b, { subjectId: sub, ownerId: sub },
+          guards, receptionInput, true, receptionOptions));
+      }
       const details = missing => ({ branchVersion: b.updatedAt,
         status: { missing, active: b.onboardingComplete === true && b.isActive === true },
         hours: b.openingHours || [] });
@@ -287,6 +347,7 @@ function createApi({ db, authenticate, regions }) {
         }
         if (input.action === 'publish') return reply(200, await publisher.publish(b.businessId, input));
         if (input.action === 'rollback') return reply(200, await publisher.rollback(b.businessId, { version: input.data?.version, requestId: input.requestId }));
+        if (input.action === 'profile') return reply(200, await savePublicProfile(db, b, input));
         if (input.action === 'hours') return reply(200, await saveHours(db, b, input));
         if (input.action === 'activate') {
           const { active } = await publisher.status(b.businessId);

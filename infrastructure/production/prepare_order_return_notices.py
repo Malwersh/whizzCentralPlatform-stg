@@ -11,7 +11,8 @@ from prepare_merchant_payout_notices import build as build_notification_worker
 from prepare_order_financial_runtime import dynamodb
 
 NAME = 'wizz-production-order-return-notices'
-EVENTS = {'RETURN_TASK_NOTICE#': ('driver_return_task_updated',),
+EVENTS = {'DRIVER_PAYOUT#': ('wallet_cash_payout',),
+          'RETURN_TASK_NOTICE#': ('driver_return_task_updated',),
           'EXCEPTION_FINANCIAL_NOTICE#': ('driver_exception_financial_updated','merchant_exception_financial_updated')}
 
 

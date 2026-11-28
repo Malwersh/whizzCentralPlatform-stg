@@ -146,18 +146,105 @@ const walletLimits = [
  ['driverPayoutMaximumIqd', 'الحد الأعلى لصرف السائق']
 ];
 
-function settingsSummary(title, config, fields) {
+function settingsSummary(title, config, fields, caption = null) {
  const group = node('div', '');
- group.append(node('h3', title), node('p', config.version === 0 ? 'القيم الافتراضية' : 'الإعدادات المعتمدة'));
+ group.append(node('h3', title), node('p', caption ?? (config.version === 0 ? 'القيم الافتراضية' : 'الإعدادات المعتمدة')));
  const list = node('dl', '');
  list.className = 'wallet-limit-list';
- for (const [field, label] of fields) {
+ for (const [field, label, format = money] of fields) {
   const item = node('div', '');
-  item.append(node('dt', label), node('dd', money(config[field])));
+  item.append(node('dt', label), node('dd', format(config[field])));
   list.append(item);
  }
  group.append(list);
  return group;
+}
+
+const seconds = n => Number.isFinite(n) ? new Intl.NumberFormat('ar-IQ').format(n) + ' ثانية' : 'غير متاح';
+const editableTransferFields = [
+ ...transferLimits,
+ ['requestTtlSeconds', 'مدة الطلب', seconds],
+ ['reauthSeconds', 'مهلة إعادة التحقق', seconds]
+];
+
+function transferPolicyEditor(transfer) {
+ const form = node('form', '');
+ form.append(node('h3', 'مراجعة سياسة التحويل'));
+ const buttons = [];
+ async function submit(path, input) {
+  buttons.forEach(button => button.disabled = true);
+  const message = $('transfer-settings-message');
+  message.textContent = 'جارٍ تأكيد النتيجة…';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+   await window.Auth.ensureSession();
+   const response = await fetch(new URL(path, base), {
+    method: 'POST',
+    headers: {Authorization: 'Bearer ' + window.Auth.getToken('accessToken'), 'Content-Type': 'application/json'},
+    body: JSON.stringify(input), cache: 'no-store', signal: controller.signal
+   });
+   const result = await response.json();
+   if (!response.ok) throw Error(result.error?.message || 'تعذر تنفيذ الإجراء.');
+   await loadTransferSettings();
+  } catch (error) {
+   await loadTransferSettings();
+   message.textContent = error.name === 'AbortError' ? 'تأخر التأكيد. راجع الحالة المعروضة قبل إعادة المحاولة.' : error.message;
+  } finally {
+   clearTimeout(timer);
+   buttons.forEach(button => button.disabled = false);
+  }
+ }
+
+ const pending = transfer.pending;
+ if (pending?.status === 'PENDING' && pending.expiresAt > Date.now() / 1000) {
+  form.append(
+   node('p', transfer.launchAdminMayApprove ? 'الطلب بانتظار الاعتماد. يمكن لحساب إدارة الإطلاق اعتماده.' : 'طلب بانتظار اعتماد مسؤول مالي آخر.'),
+   node('p', pending.proposed.enabled ? 'الطلب يقترح تفعيل التحويل.' : 'الطلب يقترح إبقاء التحويل متوقفًا.'),
+   settingsSummary('القيم المقترحة', pending.proposed, editableTransferFields, 'بانتظار الاعتماد')
+  );
+  for (const [action, label] of [['approve', 'اعتماد السياسة'], ['cancel', 'إلغاء الطلب']]) {
+   const button = node('button', label);
+   button.type = 'button';
+   button.onclick = () => {
+    if (confirm(label + '؟')) submit('transfer-settings/' + action, {changeId: pending.changeId});
+   };
+   buttons.push(button);
+   form.append(button);
+  }
+  return form;
+ }
+
+ const enabled = document.createElement('input');
+ enabled.type = 'checkbox';
+ enabled.checked = transfer.config.enabled;
+ const toggle = node('label', 'تفعيل التحويل في السياسة ');
+ toggle.append(enabled);
+ form.append(toggle);
+ const fields = [];
+ for (const [key, label] of editableTransferFields) {
+  const wrapper = node('label', label + (key.endsWith('Seconds') ? ' بالثواني ' : ' بالدينار '));
+  const field = document.createElement('input');
+  field.type = 'number';
+  field.min = '1';
+  field.step = '1';
+  field.required = true;
+  field.value = String(transfer.config[key]);
+  wrapper.append(field);
+  form.append(wrapper);
+  fields.push([key, field]);
+ }
+ const proposal = node('button', 'إرسال للاعتماد');
+ proposal.type = 'submit';
+ buttons.push(proposal);
+ form.append(proposal);
+ form.onsubmit = event => {
+  event.preventDefault();
+  if (!form.reportValidity()) return;
+  const values = Object.fromEntries(fields.map(([key, field]) => [key, field.valueAsNumber]));
+  submit('transfer-settings', {...values, version: transfer.config.version, enabled: enabled.checked});
+ };
+ return form;
 }
 
 async function loadTransferSettings() {
@@ -178,6 +265,7 @@ async function loadTransferSettings() {
    settingsSummary('حدود التحويل بين المحافظ', transfer.config, transferLimits),
    settingsSummary('حدود الشحن والصرف', limits.config, walletLimits)
   );
+  if (transfer.policyWrites === true) results.append(transferPolicyEditor(transfer));
   message.textContent = '';
  } catch (error) {
   message.textContent = error.name === 'AbortError' ? 'تأخر تحميل الإعدادات. أعد المحاولة.' : error.message;

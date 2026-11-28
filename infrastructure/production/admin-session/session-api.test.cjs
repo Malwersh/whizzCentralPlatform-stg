@@ -8,7 +8,7 @@ function fixture(overrides={}){
  const employee={employeeId:'admin',status:'ACTIVE',version:1,roles:['driver_reviewer'],scope:{allRegions:false,regionIds:['r1']},...overrides.employee};
  const live={Enabled:true,UserStatus:'CONFIRMED',UserAttributes:[{Name:'sub',Value:'admin'}],UserMFASettingList:['SOFTWARE_TOKEN_MFA'],...overrides.live};
  let reads=0;
- return {handler:createSessionApi({GetCommand,now:()=>clock,verifyAccessToken:async()=>{if(overrides.invalid)throw Error();return claims;},liveIdentity:async()=>live,db:{send:async c=>{reads++;assert.equal(c.input.ConsistentRead,true);assert.deepEqual(c.input.Key,{pk:'EMPLOYEE#admin',sk:'PROFILE'});return {Item:employee};}}}),reads:()=>reads};
+ return {handler:createSessionApi({GetCommand,staffManagement:overrides.staffManagement,now:()=>clock,verifyAccessToken:async()=>{if(overrides.invalid)throw Error();return claims;},liveIdentity:async()=>live,db:{send:async c=>{reads++;assert.equal(c.input.ConsistentRead,true);assert.deepEqual(c.input.Key,{pk:'EMPLOYEE#admin',sk:'PROFILE'});return {Item:employee};}}}),reads:()=>reads};
 }
 const event={httpMethod:'GET',path:'/staff/me',headers:{Authorization:'Bearer test'}};
 test('greeting name uses the employee profile or an account attribute instead of the bootstrap label',async()=>{
@@ -43,4 +43,38 @@ test('activation requires MFA and a recent session',async()=>{
 });
 test('production runtime stays disabled before dependency initialization',async()=>{
  const saved={...process.env};try{process.env.ENVIRONMENT='production';process.env.ADMIN_SESSION_ENABLED='false';const r=await require('./index.cjs').handler(event);assert.equal(r.statusCode,503);}finally{process.env=saved;}
+});
+
+test('staff management routes require an active MFA-enrolled production employee',async()=>{
+ const e={...event,path:'/staff/catalog'};
+ const staffManagement={matches:request=>request.path===e.path,route:async(_event,actor)=>({statusCode:200,body:actor.employeeId})};
+ assert.equal((await fixture({staffManagement}).handler(e)).body,'admin');
+ for(const overrides of [{invalid:true},{live:{UserMFASettingList:[]}},{employee:{status:'INVITED',activationApproved:true}}]){
+  assert.notEqual((await fixture({...overrides,staffManagement}).handler(e)).statusCode,200);
+ }
+ assert.equal((await fixture().handler(e)).statusCode,404);
+});
+
+test('production audit adapter reads only the configured audit sources for global auditors',async()=>{
+ const {createStaffManagement}=require('./staff-management.cjs');
+ const queries=[];
+ const staffManagement=createStaffManagement({
+  GetCommand,pool:POOL,table:'wizz-production-PlatformStaff',regionsTable:'wizz-production-Regions',
+  financeAuditTable:'wizz-production-AuditLog',now:()=>clock,
+  response:(statusCode,body)=>({statusCode,body}),
+  db:{send:async command=>{queries.push(command.input);return {Items:[]};}},
+ });
+ const e={...event,path:'/staff/audit'};
+ assert.equal(staffManagement.matches(e),true);
+ assert.equal(staffManagement.matches({...e,httpMethod:'POST'}),false);
+ const auditor={employeeId:'admin',roles:['auditor'],scope:{allRegions:true}};
+ await assert.rejects(staffManagement.route(e,{...auditor,status:'ACTIVE',scope:{allRegions:false}},{auth_time:clock/1000}),/PERMISSION_REQUIRED/);
+ assert.equal(queries.length,0);
+ const h=fixture({staffManagement,employee:auditor}).handler;
+ for(const source of ['STAFF_AUDIT_ONLY','WALLET_AUDIT']){
+  const r=await h({...e,queryStringParameters:{source,from:'2026-11-28',through:'2026-11-28'}});
+  assert.equal(r.statusCode,200);
+  assert.equal(r.body.source,source);
+ }
+ assert.deepEqual(queries.map(q=>q.TableName),['wizz-production-PlatformStaff','wizz-production-AuditLog']);
 });

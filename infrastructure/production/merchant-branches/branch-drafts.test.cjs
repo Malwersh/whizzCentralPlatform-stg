@@ -56,6 +56,11 @@ test('current configuration uses approved policy and preserves closed registrati
  const db={send:async c=>{assert.equal(c.input.TableName,tables.policy);assert.equal(c.input.ConsistentRead,true);return {Item:{policyVersion:2,values:{types,termsVersion:'v1',termsTextAr:'اتفاقية'}}};}};
  const result=await createService(options).route({db,sub:'owner'},{path:'/auth/branch-drafts/config',httpMethod:'GET'},{});
  assert.equal(result.version,2);assert.equal(result.configVersion,'2');assert.deepEqual(result.types,types);
+ const key='3ad45750-c199-4eca-a0d7-c578f9a5f5b2';
+ const published={send:async()=>({Item:{policyVersion:key,version:3,values:{termsVersion:'terms-v1',termsTextAr:'اتفاقية',types}}})};
+ const production=await createService(options).route({db:published,sub:'owner'},{path:'/auth/branch-drafts/config',httpMethod:'GET'},{});
+ assert.equal(production.configVersion,key);
+ assert.equal(production.version,3);
 });
 test('missing current configuration fails closed',async()=>{
  await assert.rejects(()=>createService(options).route({db:{send:async()=>({})},sub:'owner'},{path:'/auth/branch-drafts/config',httpMethod:'GET'},{}),/CONFIG_UNAVAILABLE/);

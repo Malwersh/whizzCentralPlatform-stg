@@ -1,0 +1,12 @@
+{
+  "accountId": "746727375268",
+  "email": "moh.al.daash@gmail.com",
+  "identityStatus": "CONFIRMED",
+  "staffStatus": "ACTIVE",
+  "staffVersion": 2,
+  "softwareMfaEnabled": true,
+  "verifiedBy": "Read-only Cognito and consistent staff profile read after user completed login",
+  "userConfirmedDashboardLogin": true,
+  "tokensOrPasswordsRead": false,
+  "testDataCopied": false
+}

@@ -5,6 +5,15 @@ const validId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_:#
 const get = async (db, TableName, Key) => (await db.send(new GetCommand({TableName, Key, ConsistentRead:true}))).Item;
 
 async function returnNoticeAllowed(db, item, tables) {
+  if (item.type === 'wallet_cash_payout') {
+    if (item.recipientApp !== 'driver' || !validId(item.driverId) ||
+        !/^DPO:[a-f0-9]{48}$/.test(item.payoutId || '') ||
+        !item.eventId.startsWith('DRIVER_PAYOUT#'+item.payoutId+'#')) return false;
+    const profile = await get(db,tables.drivers,{driverId:item.driverId});
+    if (!profile || (profile.cognitoSub ?? profile.driverId) !== item.driverId ||
+        profile.isDeleted || profile.deletedAt || profile.deletionRequestId) return false;
+    return !(await get(db,tables.deletion,{pk:'ACCOUNT_LIFECYCLE#DRIVER#'+item.driverId,sk:'META'}));
+  }
   const task = item.type === 'driver_return_task_updated';
   const driver = item.recipientApp === 'driver';
   const type = driver ? 'driver_exception_financial_updated' : 'merchant_exception_financial_updated';
@@ -25,7 +34,7 @@ async function returnNoticeAllowed(db, item, tables) {
 
 async function returnNoticeDeviceAllowed(db,item,record,tables,now) {
   const live = await get(db,tables.pushTokens,{token:record.token});
-  return live?.app === item.recipientApp && live.subjectId === item.driverId && live.token === record.token &&
+  return live?.app === (item.recipientApp ?? 'driver') && live.subjectId === item.driverId && live.token === record.token &&
     Number.isFinite(live.ttl) && live.ttl > Math.floor(now/1000);
 }
 

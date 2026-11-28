@@ -105,10 +105,56 @@ export async function handler(
     const financialRoute = path.startsWith('/wallet/funding/admin') || path === '/wallet/topup/requests' || /\/wallet\/topup\/[^/]+\/(approve|reject)$/.test(path);
     if (financialRoute && !finance) return buildErrorResponse(403, 'FINANCE_MANAGER_REQUIRED', 'صلاحية المدير المالي مطلوبة');
     if (path.startsWith('/wallet/funding/') && !driverId && !adminId) return buildErrorResponse(401,'UNAUTHORIZED','يرجى تسجيل الدخول');
-    if (path === '/wallet/funding/admin/transfer-settings' && method === 'GET') return buildSuccessResponse(event.queryStringParameters?.view==='wallet-operating-limits'?await walletLimitsOverview():await transferSettingsOverview());
-    if (path === '/wallet/funding/admin/transfer-settings' && method === 'POST') {const input=parseBody(event.body);return buildSuccessResponse(String(input?.action||'').endsWith('_WALLET_LIMITS')?await walletLimitsAction(adminId,Number(authorizer?.authTime||0),input):await proposeTransferSettings(adminId,Number(authorizer?.authTime||0),input));}
-    if (path === '/wallet/funding/admin/transfer-settings/approve' && method === 'POST') return buildSuccessResponse(await approveTransferSettings(adminId,Number(authorizer?.authTime || 0),parseBody(event.body)?.changeId));
-    if (path === '/wallet/funding/admin/transfer-settings/cancel' && method === 'POST') return buildSuccessResponse(await cancelTransferSettings(adminId,Number(authorizer?.authTime || 0),parseBody(event.body)?.changeId));
+    if (path === '/wallet/funding/admin/transfer-settings' && method === 'GET') {
+      if (event.queryStringParameters?.view === 'wallet-operating-limits') {
+        return buildSuccessResponse(await walletLimitsOverview());
+      }
+      const overview = await transferSettingsOverview();
+      return buildSuccessResponse({
+        ...overview,
+        policyWrites: process.env.PRODUCTION_TRANSFER_POLICY_WRITES === 'true',
+        launchAdminMayApprove: typeof authorizer?.staffPermissions === 'string' &&
+          authorizer.staffPermissions.includes('"bootstrap.only"'),
+      });
+    }
+    const transferSettingsPath = '/wallet/funding/admin/transfer-settings';
+    if (method === 'POST' && [transferSettingsPath, transferSettingsPath + '/approve',
+        transferSettingsPath + '/cancel'].includes(path)) {
+      const production = [process.env.ENVIRONMENT, process.env.PLATFORM_ENVIRONMENT]
+        .some(stage => stage === 'production' || stage === 'prod');
+      if (production && process.env.PRODUCTION_TRANSFER_POLICY_WRITES !== 'true') {
+        return buildErrorResponse(404, 'NOT_FOUND', 'الخدمة غير متاحة.');
+      }
+      if (production && (event.isBase64Encoded || !event.body || Buffer.byteLength(event.body) > 4096)) {
+        return buildErrorResponse(400, 'INVALID_REQUEST', 'راجع بيانات سياسة التحويل.');
+      }
+      let input;
+      try {
+        input = parseBody(event.body);
+      } catch (error) {
+        if (!production) throw error;
+        return buildErrorResponse(400, 'INVALID_REQUEST', 'راجع بيانات سياسة التحويل.');
+      }
+      const authTime = Number(authorizer?.authTime || 0);
+      const sessionVersion = Number(authorizer?.staffVersion);
+      if (production && (!input || typeof input !== 'object' || Array.isArray(input))) {
+        return buildErrorResponse(400, 'INVALID_REQUEST', 'راجع بيانات سياسة التحويل.');
+      }
+      if (path === transferSettingsPath) {
+        if (String(input?.action || '').endsWith('_WALLET_LIMITS')) {
+          if (production) return buildErrorResponse(400, 'INVALID_REQUEST', 'هذا المسار خاص بسياسة التحويل.');
+          return buildSuccessResponse(await walletLimitsAction(adminId, authTime, input));
+        }
+        return buildSuccessResponse(await proposeTransferSettings(adminId, authTime, input, sessionVersion));
+      }
+      if (production && (Object.keys(input).join(',') !== 'changeId' ||
+          typeof input.changeId !== 'string' || !/^[a-f0-9-]{36}$/.test(input.changeId))) {
+        return buildErrorResponse(400, 'INVALID_REQUEST', 'مرجع طلب السياسة غير صالح.');
+      }
+      return buildSuccessResponse(await (path.endsWith('/approve')
+        ? approveTransferSettings(adminId, authTime, input?.changeId, sessionVersion)
+        : cancelTransferSettings(adminId, authTime, input?.changeId, sessionVersion)));
+    }
     if (path === '/wallet/funding/admin/transfers' && method === 'GET') return buildSuccessResponse(await listTransferRequests(event.queryStringParameters?.cursor));
     if(path==='/wallet/transfers/notifications'){if(authorizer?.userType!=='customer')return buildErrorResponse(403,'CUSTOMER_REQUIRED','حساب مستخدم مطلوب');if(method==='GET')return buildSuccessResponse(await customerNotifications(authorizer.userId,event.queryStringParameters?.cursor));if(method==='POST')return buildSuccessResponse(await readCustomerNotifications(authorizer.userId,parseBody(event.body)));}
     if(path==='/wallet/transfers/accounts'&&method==='GET'){if(authorizer?.userType!=='merchant')return buildErrorResponse(403,'MERCHANT_REQUIRED','حساب مطعم مطلوب');return buildSuccessResponse(await merchantAccounts(authorizer?.userId));}
@@ -190,10 +236,22 @@ export async function handler(
       if(path==='/wallet/funding/zaincash/payment' && method==='POST')return buildSuccessResponse(await createGatewayPayment(driverId,parseBody(event.body)));
       if(path==='/wallet/funding/zaincash/check' && method==='POST')return buildSuccessResponse(await checkGatewayPayment(driverId,parseBody(event.body)?.requestId));
     }
-    if (path === '/wallet/funding/config' && method === 'GET') return buildSuccessResponse(await getFundingConfig());
+    const productionWallet = [process.env.ENVIRONMENT, process.env.PLATFORM_ENVIRONMENT]
+      .some(environment => environment === 'prod' || environment === 'production');
+    const driverManualFunding = !productionWallet || process.env.PRODUCTION_DRIVER_MANUAL_FUNDING === 'true';
+    if (path === '/wallet/funding/config' && method === 'GET') {
+      const config = await getFundingConfig();
+      return buildSuccessResponse({...config, driverManualFunding});
+    }
+    if (!driverManualFunding && ['/wallet/funding/receipt', '/wallet/topup/request', '/wallet/topup/my-requests'].includes(path)) {
+      return buildErrorResponse(404, 'NOT_FOUND', 'شحن المحفظة غير متاح حالياً');
+    }
     if (path === '/wallet/funding/admin/config' && method === 'PUT') return buildSuccessResponse(await saveFundingConfig(parseBody(event.body), adminId));
     if (path === '/wallet/funding/receipt' && method === 'POST') {
       if (!driverId) return buildErrorResponse(403,'DRIVER_REQUIRED','حساب سائق مطلوب');
+      if (productionWallet && !(await getFundingConfig()).manual.enabled) {
+        return buildErrorResponse(409, 'METHOD_DISABLED', 'التحويل اليدوي غير متاح حالياً');
+      }
       return buildSuccessResponse(await receiptUpload(driverId,parseBody(event.body)));
     }
     if (path === '/wallet/funding/admin/receipt' && method === 'POST') return buildSuccessResponse(await receiptView(parseBody(event.body)?.key || ''));

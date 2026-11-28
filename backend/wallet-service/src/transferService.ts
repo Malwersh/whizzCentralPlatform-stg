@@ -8,7 +8,7 @@ import { createHash } from 'crypto';
 import { docClient, TABLES, GetCommand, ScanCommand, TransactWriteCommand } from './db';
 import { fundingError } from './fundingService';
 
-export type TransferActor = { id: string; type: 'DRIVER' | 'CUSTOMER' | 'MERCHANT' | 'FINANCE'; authTime: number; account?:MobileAccount; stepUp?:{expiresAt:number,verifiedAt:number,guard:any} };
+export type TransferActor = { id: string; type: 'DRIVER' | 'CUSTOMER' | 'MERCHANT' | 'FINANCE'; authTime: number; staffVersion?:number; allowOwnApproval?:boolean; account?:MobileAccount; stepUp?:{expiresAt:number,verifiedAt:number,guard:any} };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const walletPattern = /^WALLET#(DRIVER|CUSTOMER|MERCHANT)#[a-zA-Z0-9_-]{1,100}$/;
 const key = (id: string) => ({ idempotencyKey: `TRANSFER#${id}`, sk: 'META' });
@@ -21,6 +21,14 @@ function recent(actor: TransferActor, settings: TransferSettings) {
 function validate(input: any, settings: TransferSettings) {
   if (!uuid.test(input.requestId || '') || !walletPattern.test(input.recipientWalletId || '') || !Number.isSafeInteger(input.amount) || input.amount < settings.minAmount || input.amount > settings.maxAmount || typeof input.reason !== 'string' || !input.reason.trim() || input.reason.length > 250) throw error(`المبلغ بين ${settings.minAmount} و${settings.maxAmount} دينار، والمستلم وسبب التحويل مطلوبان`);
 }
+async function financeActor(actor:TransferActor,permission:string) {
+  const staff=await financialStaff(actor.id,permission);
+  if(actor.staffVersion!==undefined&&(
+    staff?.version!==actor.staffVersion||!Number.isSafeInteger(actor.authTime)||
+    actor.authTime<(staff.minimumAuthTime??0)
+  ))throw error('تغيرت صلاحيات الجلسة','STAFF_PERMISSION_REQUIRED',403);
+  return staff;
+}
 async function record(id: string) { return (await docClient.send(new GetCommand({TableName:TABLES.IDEMPOTENCY_KEYS,Key:key(id),ConsistentRead:true}))).Item; }
 async function wallet(id: string) {
   const {Item}=await docClient.send(new GetCommand({TableName:TABLES.WALLETS,Key:{walletId:id,sk:'META'},ConsistentRead:true}));
@@ -31,7 +39,7 @@ function same(existing: any, input: any, source: string, actor: string) {
   if(existing.sourceWalletId!==source || existing.requestedBy!==actor || existing.recipientWalletId!==input.recipientWalletId || existing.amount!==input.amount || existing.reason!==input.reason.trim()) throw error('مرجع التحويل مستخدم ببيانات مختلفة','TRANSFER_CONFLICT',409);
 }
 export async function requestTransfer(actor: TransferActor, input: any) {
-  const staff=actor.type==='FINANCE'?await financialStaff(actor.id,'finance.request'):undefined;
+  const staff=actor.type==='FINANCE'?await financeActor(actor,'finance.request'):undefined;
   const settings=await getTransferSettings();
   if(actor.type==='FINANCE')recent(actor,settings);
   validate(input,{...settings,minAmount:1,maxAmount:Number.MAX_SAFE_INTEGER});
@@ -60,9 +68,10 @@ export async function approveTransfer(actor: TransferActor, id: string) {
   const settings=await getTransferSettings();
   recent(actor,settings);
   if(actor.type!=='FINANCE' || !uuid.test(id))throw error('صلاحية مالية مطلوبة','FORBIDDEN',403);
+  const approver=await financeActor(actor,'finance.approve');
   const operation=await record(id);
   if(!operation || operation.sourceWalletId!=='WALLET#PLATFORM')throw error('طلب التحويل غير موجود','NOT_FOUND',404);
-  if(!directWrite()&&operation.requestedBy===actor.id)throw error('منشئ الطلب لا يستطيع اعتماده','SECOND_APPROVER_REQUIRED',403);
+  if(!directWrite()&&operation.requestedBy===actor.id&&!canApproveOwn(actor,approver))throw error('منشئ الطلب لا يستطيع اعتماده','SECOND_APPROVER_REQUIRED',403);
   if(operation.status==='COMPLETED')return operation;
   if(operation.status!=='PENDING_APPROVAL' || Math.min(operation.expiresAt,Math.floor(Date.parse(operation.createdAt)/1000)+settings.requestTtlSeconds)<=Math.floor(Date.now()/1000))throw error('طلب التحويل منتهي أو غير قابل للاعتماد','TRANSFER_STATE',409);
   return execute(operation,actor,true);
@@ -76,6 +85,10 @@ function audit(o:any, actor:TransferActor, action:string, staff?:any, snapshots?
   const references={transferId:o.transferId,sourceWalletId:o.sourceWalletId,recipientWalletId:o.recipientWalletId,settingsVersion:o.settingsVersion,requestedBy:o.requestedBy,...(completed?{ledger:[snapshots.sourceWallet,snapshots.recipientWallet].map(w=>({walletId:w.walletId,sk:`ts#${at}#TRANSFER#${o.transferId}`}))}:{})};
   return {Put:{TableName:TABLES.AUDIT_LOG,Item:{datePartition:'date#'+at.slice(0,10).replace(/-/g,''),sk:`${at}#${o.transferId}#${action}`,action,transferId:o.transferId,sourceWalletId:o.sourceWalletId,recipientWalletId:o.recipientWalletId,amount:o.amount,...financialAudit(actor.id,staff,before,after,references,o.reason),actorType:actor.type},ConditionExpression:'attribute_not_exists(sk)'}};
 }
+function canApproveOwn(actor:TransferActor,staff:any) {
+  return actor.allowOwnApproval===true&&actor.staffVersion===staff?.version&&
+    staff?.roles?.includes('bootstrap_admin')===true;
+}
 async function execute(o:any,actor:TransferActor,approval:boolean) {
   const settings=await getTransferSettings();
   recent(actor,settings);
@@ -84,16 +97,21 @@ async function execute(o:any,actor:TransferActor,approval:boolean) {
   if(source.availableBalance<o.amount)throw error('الرصيد المتاح غير كافٍ؛ المحجوز لا يمكن تحويله','INSUFFICIENT_AVAILABLE_BALANCE',409);
   if(!Number.isSafeInteger(destination.availableBalance+o.amount))throw error('تجاوز حد الرصيد','BALANCE_LIMIT',409);
   const now=new Date().toISOString();const done={...o,status:'COMPLETED',completedAt:now,approvedBy:approval?actor.id:undefined};
-  const approver=approval||actor.type==='FINANCE'?await financialStaff(actor.id,approval?'finance.approve':'finance.request'):undefined;
+  const approver=approval||actor.type==='FINANCE'?await financeActor(actor,approval?'finance.approve':'finance.request'):undefined;
   const requester=approval?await financialStaff(o.requestedBy,'finance.request'):undefined;
   if(requester&&requester.version!==o.requestedByStaffVersion)throw error('تغيّرت صلاحيات منشئ الطلب؛ أنشئ طلبًا جديدًا','REQUESTER_PERMISSION_CHANGED',403);
+  const ownApproval=approval&&o.requestedBy===actor.id&&canApproveOwn(actor,approver);
+  if(approval&&o.requestedBy===actor.id&&!directWrite()&&!ownApproval)
+    throw error('منشئ الطلب لا يستطيع اعتماده','SECOND_APPROVER_REQUIRED',403);
+  if(ownApproval&&(!Number.isSafeInteger(approver.approvalLimit)||o.amount>approver.approvalLimit))
+    throw error('المبلغ يتجاوز سقف اعتماد المدير','STAFF_APPROVAL_LIMIT',403);
   approvalAmount(approver,o.amount);
   const items:any[]=[...(actor.stepUp?[actor.stepUp.guard]:[]),...(actor.account?merchantGuards(actor.account):[]),...(approver?[staffGuard(approver)]:[]),...(requester&&o.requestedBy!==actor.id?[staffGuard(requester)]:[]),settingsGuard(settings)];
   for(const [w,delta] of [[source,-o.amount],[destination,o.amount]] as [any,number][]){
     items.push({Update:{TableName:TABLES.WALLETS,Key:{walletId:w.walletId,sk:'META'},UpdateExpression:'SET availableBalance = availableBalance + :delta, #v = #v + :one, updatedAt = :now',ConditionExpression:'attribute_exists(walletId) AND #s = :active AND currency = :currency AND #v = :version AND availableBalance >= :minimum AND attribute_not_exists(deletionRequestId)',ExpressionAttributeNames:{'#s':'status','#v':'version'},ExpressionAttributeValues:{':delta':delta,':one':1,':now':now,':active':'ACTIVE',':currency':'IQD',':version':w.version,':minimum':delta<0?o.amount:0}}});
     items.push({Put:{TableName:TABLES.LEDGER,Item:{walletId:w.walletId,sk:`ts#${now}#TRANSFER#${o.transferId}`,transactionId:o.transferId,type:delta<0?'DEBIT':'CREDIT',category:'TRANSFER',amount:delta,balanceBefore:w.availableBalance,balanceAfter:w.availableBalance+delta,createdAt:now,description:o.reason,relatedEntityId:o.transferId,metadata:{sourceWalletId:o.sourceWalletId,recipientWalletId:o.recipientWalletId}},ConditionExpression:'attribute_not_exists(sk)'}});
   }
-  items.push(approval?{Update:{TableName:TABLES.IDEMPOTENCY_KEYS,Key:key(o.transferId),UpdateExpression:'SET #s = :completed, completedAt = :now, approvedBy = :actor',ConditionExpression:`#s = :pending AND ${directWrite()?'':'requestedBy <> :actor AND '}expiresAt > :time AND createdAt > :oldest`,ExpressionAttributeNames:{'#s':'status'},ExpressionAttributeValues:{':completed':'COMPLETED',':pending':'PENDING_APPROVAL',':now':now,':actor':actor.id,':time':Math.floor(Date.now()/1000),':oldest':new Date(Date.now()-settings.requestTtlSeconds*1000).toISOString()}}}:{Put:{TableName:TABLES.IDEMPOTENCY_KEYS,Item:done,ConditionExpression:'attribute_not_exists(idempotencyKey)'}});
+  items.push(approval?{Update:{TableName:TABLES.IDEMPOTENCY_KEYS,Key:key(o.transferId),UpdateExpression:'SET #s = :completed, completedAt = :now, approvedBy = :actor',ConditionExpression:`#s = :pending AND ${directWrite()||ownApproval?'':'requestedBy <> :actor AND '}expiresAt > :time AND createdAt > :oldest`,ExpressionAttributeNames:{'#s':'status'},ExpressionAttributeValues:{':completed':'COMPLETED',':pending':'PENDING_APPROVAL',':now':now,':actor':actor.id,':time':Math.floor(Date.now()/1000),':oldest':new Date(Date.now()-settings.requestTtlSeconds*1000).toISOString()}}}:{Put:{TableName:TABLES.IDEMPOTENCY_KEYS,Item:done,ConditionExpression:'attribute_not_exists(idempotencyKey)'}});
   // Reserve a daily outgoing limit atomically with the money movement.
   const dailyLimit=source.ownerType==='PLATFORM'?settings.platformDaily:source.ownerType==='CUSTOMER'?settings.customerDaily:source.ownerType==='MERCHANT'?settings.merchantDaily:settings.driverDaily;
   if(o.amount>dailyLimit)throw error('تجاوزت الحد اليومي للتحويل','TRANSFER_CONCURRENT_OR_LIMIT',409);

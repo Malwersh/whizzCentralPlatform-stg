@@ -22,8 +22,10 @@ async function route({db,sub,phone},event,input){
  if(event.path.endsWith('/config')&&event.httpMethod==='GET'){
   if(event.queryStringParameters?.draftId===undefined){
    const current=await get(POLICY,{pk:'OPERATIONAL_SETTINGS#MERCHANT_ONBOARDING',sk:'CURRENT'});
-   if(!Number.isSafeInteger(current?.policyVersion)||current.policyVersion<1||!Array.isArray(current?.values?.types)||typeof current.values.termsVersion!=='string'||typeof current.values.termsTextAr!=='string')throw fail('CONFIG_UNAVAILABLE',503);
-   return {configVersion:String(current.policyVersion),version:current.policyVersion,termsVersion:current.values.termsVersion,termsTextAr:current.values.termsTextAr,types:current.values.types};
+   const key=current?.policyVersion;
+   const version=current?.version??key;
+   if(!((typeof key==='string'&&key.length>0)||(Number.isSafeInteger(key)&&key>0))||!Number.isSafeInteger(version)||version<1||!Array.isArray(current?.values?.types)||typeof current.values.termsVersion!=='string'||typeof current.values.termsTextAr!=='string')throw fail('CONFIG_UNAVAILABLE',503);
+   return {configVersion:String(key),version,termsVersion:current.values.termsVersion,termsTextAr:current.values.termsTextAr,types:current.values.types};
   }
   const id=event.queryStringParameters?.draftId;if(!uuid(id))throw fail('INVALID_DRAFT');const draft=await get(TABLE,{pk,sk:'DRAFT#'+id});if(!draft)throw fail('DRAFT_NOT_FOUND',404);
   const pinned=await get(POLICY,{pk:'OPERATIONAL_SETTINGS#MERCHANT_ONBOARDING',sk:'VERSION#'+draft.configVersion}),current=await get(POLICY,{pk:'OPERATIONAL_SETTINGS#MERCHANT_ONBOARDING',sk:'CURRENT'});
@@ -56,7 +58,7 @@ async function route({db,sub,phone},event,input){
   const terms=pinned.values;
   if(!terms?.partnershipReady||!terms.termsVersion||input.agreementVersion!==terms.termsVersion)throw fail('PARTNERSHIP_AGREEMENT_REQUIRED');
   for(const field of type.fields||[])if(field.required===true&&field.id==='registrationCertificateAssetId'&&!old.registrationCertificateAssetId)throw fail('REGISTRATION_CERTIFICATE_REQUIRED');
-  const selection=await regions.validate(db,old.regionPath,old.latitude,old.longitude);
+  const selection=await regions.validate(old.regionPath,old.latitude,old.longitude);
   const assetChecks=[];for(const [field,kind] of [['registrationCertificateAssetId','REGISTRATION_CERTIFICATE'],['businessPhotoAssetId','BUSINESS_PHOTO']])if(old[field]){
    const asset=await get(TABLE,{pk,sk:'ASSET#'+old[field]});if(!asset||asset.subjectId!==sub||asset.draftId!==old.draftId||asset.kind!==kind||asset.status!=='READY')throw fail('ASSET_UNAVAILABLE');assetChecks.push(assetFence(pk,old[field],asset,sub,old.draftId,kind));
   }

@@ -48,7 +48,7 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
   if (!streamPattern.test(stream??'')) throw Error('PRODUCTION_ORDER_NOTICE_STREAM_REQUIRED');
   const checkOrder = async notice => currentNotice(await read(db,tables.orders,{PK:'ORDER#'+notice.orderId,SK:'META'}),notice,now());
 
-  async function send(notice,record,sound) {
+  async function sendPaired(notice,record,sound) {
     const row=await read(db,tables.registry,tokenKey(record.branchDeviceId));
     if (row?.env!=='production' || row.businessId!==notice.businessId || row.disabled ||
         !id(row.branchDeviceId) || typeof row.fcmToken!=='string' || row.ttl<=Math.floor(now()/1000) ||
@@ -57,8 +57,47 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
     const pointer=await read(db,tables.registry,reverseKey(hash));
     if (pointer?.boundDeviceId!==row.branchDeviceId || pointer.boundBranchId!==notice.businessId ||
         pointer.deviceVersion!==row.branchDeviceVersion || pointer.ttl<=Math.floor(now()/1000)) return;
+    await sendTarget(notice,row,sound,row.fcmToken,row.branchDeviceId);
+  }
+
+  async function sendOwner(notice,sound) {
+    const branch=await read(db,tables.merchants,{businessId:notice.businessId});
+    const owner=branch?.ownerId;
+    if (!id(owner) || branch.cognitoUserId!==owner || branch.status!=='approved' ||
+        branch.deletedAt || branch.isDeleted || branch.deletionRequestId) return;
+    for (const pk of ['ACCOUNT_LIFECYCLE#MERCHANT#'+owner,'BUSINESS_LIFECYCLE#MERCHANT#'+notice.businessId]) {
+      if (await read(db,tables.deletion,{pk,sk:'META'})) return;
+    }
+    let cursor;
+    do {
+      const page=await db.send(new QueryCommand({
+        TableName:tables.registry,IndexName:'SubjectIdIndex',
+        KeyConditionExpression:'subjectId=:owner',ExpressionAttributeValues:{':owner':owner},
+        ExclusiveStartKey:cursor,Limit:25,
+      }));
+      for (const entry of page.Items??[]) {
+        if (entry.app!=='merchant' || entry.branchDeviceId || typeof entry.token!=='string' ||
+            !entry.token || entry.token.startsWith('BRANCH_')) continue;
+        if (!canRun()) throw Error('ORDER_NOTICE_RETRY_PENDING');
+        const row=await read(db,tables.registry,{token:entry.token});
+        if (row?.subjectId!==owner || row.token!==entry.token || row.app!=='merchant' ||
+            row.env!=='production' || row.branchDeviceId || row.isDeleted || row.disabled ||
+            !Number.isFinite(row.ttl) || row.ttl<=Math.floor(now()/1000)) continue;
+        const live=await read(db,tables.merchants,{businessId:notice.businessId});
+        if (live?.ownerId!==owner || live.cognitoUserId!==owner || live.status!=='approved' ||
+            live.deletedAt || live.isDeleted || live.deletionRequestId) return;
+        const hash=digest(row.token);
+        const paired=await read(db,tables.registry,reverseKey(hash));
+        if (paired?.boundDeviceId && paired.ttl>Math.floor(now()/1000)) continue;
+        await sendTarget(notice,row,sound,row.token,'owner:'+hash);
+      }
+      cursor=page.LastEvaluatedKey;
+    } while (cursor);
+  }
+
+  async function sendTarget(notice,row,sound,token,targetId) {
     if (!await checkOrder(notice)) return;
-    const eventId='MERCHANT_BRANCH_ORDER_PUSH#'+digest([notice.orderId,notice.collapse,row.branchDeviceId].join('\0'));
+    const eventId='MERCHANT_BRANCH_ORDER_PUSH#'+digest([notice.orderId,notice.collapse,targetId].join('\0'));
     const lease=randomUUID(), at=Math.floor(now()/1000), marker={eventId};
     try {
       await db.send(new UpdateCommand({TableName:tables.delivery,Key:marker,
@@ -73,7 +112,7 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
       throw Error('ORDER_NOTICE_RETRY_PENDING');
     }
     const base={
-      token:row.fcmToken,notification:{title:notice.title,body:'افتح جهاز الفرع لمتابعة الطلب.'},
+      token,notification:{title:notice.title,body:row.branchDeviceId?'افتح جهاز الفرع لمتابعة الطلب.':'افتح تطبيق المطعم لمتابعة الطلب.'},
       data:{type:'merchant_order',action:notice.action,businessId:notice.businessId,orderId:notice.orderId,eventId},
       android:{priority:'high',ttl:noticeAge*1000,notification:{tag:eventId}},
       apns:{headers:{'apns-priority':'10','apns-push-type':'alert','apns-collapse-id':eventId.slice(-48),
@@ -85,10 +124,10 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
       await sender.send(applySound(base,soundFile(sound,'merchantNewOrder',row.soundEnabled!==false,row.soundReady??[]),'merchant_orders'));
     } catch (error) {
       if (['messaging/registration-token-not-registered','messaging/invalid-registration-token'].includes(error.code)) {
-        try {
+        if (row.branchDeviceId) try {
           await db.send(new DeleteCommand({TableName:tables.platform,Key:bindingKey(notice.businessId,row.branchDeviceId),
             ConditionExpression:'tokenHash=:token AND deviceVersion=:version',
-            ExpressionAttributeValues:{':token':hash,':version':row.branchDeviceVersion}}));
+            ExpressionAttributeValues:{':token':digest(token),':version':row.branchDeviceVersion}}));
         } catch (removeError) { if (!isConflict(removeError)) retry=removeError; }
       } else retry=error;
     }
@@ -123,10 +162,14 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
             if (row.app!=='merchant' || !id(row.branchDeviceId) || row.token!==tokenKey(row.branchDeviceId).token) continue;
             if (!canRun()) throw Error('ORDER_NOTICE_RETRY_PENDING');
             sound??=await policy();
-            await send(notice,row,sound);
+            await sendPaired(notice,row,sound);
           }
           cursor=page.LastEvaluatedKey;
         } while (cursor);
+        if (notice.action==='new_order') {
+          sound??=await policy();
+          await sendOwner(notice,sound);
+        }
       } catch (error) {
         console.warn('Merchant branch order notice deferred',{code:error.code??error.name});
         batchItemFailures.push({itemIdentifier:record.dynamodb.SequenceNumber});

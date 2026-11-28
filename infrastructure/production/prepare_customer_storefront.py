@@ -20,6 +20,7 @@ ADDRESS_ROUTES = {
 }
 SEARCH_ROUTES = {'/users/{user_id}/address-search': ('POST',)}
 CATALOG_ROUTES = {
+    '/businesses/status': ('POST',),
     '/api/regions/find-by-coordinates': ('GET',),
     '/api/businesses/by-region': ('GET',),
     '/api/businesses/nearby': ('GET',),
@@ -98,6 +99,38 @@ def allow(actions, resources, condition=None):
     if condition:
         grant['Condition'] = condition
     return grant
+
+
+def add_customer_profile_routes(template):
+    resources = template['Resources']
+    api = ref('Api')
+    user = next(key for key, value in resources.items()
+                if value['Type'] == 'AWS::ApiGateway::Resource' and
+                value['Properties']['PathPart'] == '{user_id}')
+    function = sub('arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wizz-production-customer-favorites')
+    def resource(key, kind, properties):
+        resources[key] = {'Type': kind, 'Condition': 'IsProductionAccount', 'Properties': properties}
+    resource('CustomerProfilePath', 'AWS::ApiGateway::Resource', {
+        'RestApiId': api, 'ParentId': ref(user), 'PathPart': 'profile'})
+    for method in ('GET', 'PUT'):
+        key = 'CustomerProfile' + method
+        resource(key, 'AWS::ApiGateway::Method', {
+            'RestApiId': api, 'ResourceId': ref('CustomerProfilePath'), 'HttpMethod': method,
+            'AuthorizationType': 'NONE', 'Integration': {'Type': 'AWS_PROXY',
+            'IntegrationHttpMethod': 'POST', 'Uri': sub(
+                'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/'
+                + function['Fn::Sub'] + '/invocations')}})
+        resource(key+'Invoke', 'AWS::Lambda::Permission', {
+            'Action': 'lambda:InvokeFunction', 'FunctionName': function,
+            'Principal': 'apigateway.amazonaws.com', 'SourceAccount': ref('AWS::AccountId'),
+            'SourceArn': sub('arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:'
+                             '${Api}/production/'+method+'/users/*/profile')})
+    resource('DeploymentCustomerProfile', 'AWS::ApiGateway::Deployment', {'RestApiId': api})
+    resources['DeploymentCustomerProfile']['DependsOn'] = [
+        key for key,value in resources.items()
+        if value['Type'] in ('AWS::ApiGateway::Method','AWS::Lambda::Permission')]
+    resources['Stage']['Properties']['DeploymentId'] = ref('DeploymentCustomerProfile')
+    return template
 
 
 def build():

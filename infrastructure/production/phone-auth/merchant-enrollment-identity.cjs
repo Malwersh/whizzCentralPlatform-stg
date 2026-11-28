@@ -33,9 +33,20 @@ function createIdentity({db,cognito,GetCommand,PutCommand,UpdateCommand,ListUser
     try{await db.send(new PutCommand({TableName:TABLE,Item:{id:markerId(phone),poolId:POOL,phone,challengeId,state:'CREATING',createdAt:now()},ConditionExpression:'attribute_not_exists(id)'}));}
     catch(e){if(e.name!=='ConditionalCheckFailedException')throw e;fail();}
     const r=await cognito.send(new AdminCreateUserCommand({UserPoolId:POOL,Username:phone,MessageAction:'SUPPRESS',TemporaryPassword:'Aa1!'+crypto.randomBytes(48).toString('hex'),UserAttributes:[{Name:'phone_number',Value:phone},{Name:'phone_number_verified',Value:'true'},{Name:'name',Value:name}]}));
-    user=r.User;const a=attrs(user);
-    if(!user?.Username||!a.sub||a.phone_number!==phone)fail();
-    await db.send(new UpdateCommand({TableName:TABLE,Key:{id:markerId(phone)},UpdateExpression:'SET username = :u, sub = :sub, #s = :created',ConditionExpression:'poolId = :pool AND phone = :phone AND challengeId = :challenge AND #s = :creating',ExpressionAttributeNames:{'#s':'state'},ExpressionAttributeValues:{':u':user.Username,':sub':a.sub,':created':'CREATED',':pool':POOL,':phone':phone,':challenge':challengeId,':creating':'CREATING'}}));
+    const username=r.User?.Username;
+    if(!username)fail();
+    user=await cognito.send(new AdminGetUserCommand({UserPoolId:POOL,Username:username}));
+    const a=attrs(user);
+    if(user.Username!==username||user.Enabled!==true||user.UserStatus!=='FORCE_CHANGE_PASSWORD'||
+       a.phone_number!==phone||a.phone_number_verified!=='true'||!a.sub)fail();
+    await assertIdentityOpen(a.sub);
+    await db.send(new UpdateCommand({TableName:TABLE,Key:{id:markerId(phone)},
+     UpdateExpression:'SET #username = :u, #subject = :sub, #state = :created',
+     ConditionExpression:'#pool = :pool AND #phone = :phone AND #challenge = :challenge AND #state = :creating',
+     ExpressionAttributeNames:{'#username':'username','#subject':'sub','#state':'state',
+      '#pool':'poolId','#phone':'phone','#challenge':'challengeId'},
+     ExpressionAttributeValues:{':u':username,':sub':a.sub,':created':'CREATED',
+      ':pool':POOL,':phone':phone,':challenge':challengeId,':creating':'CREATING'}}));
    }
    // Re-read the live account before issuing anything. Existing confirmed users
    // never have their name, phone, password or other attributes overwritten.

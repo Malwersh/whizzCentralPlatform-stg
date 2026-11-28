@@ -53,12 +53,12 @@
   padding: clamp(16px, 3vw, 26px);
 }
 
-#merchant-finance .cashbook-standalone {
+:is(#merchant-finance, #company-cashboxes) .cashbook-standalone {
   margin: 0;
   padding: clamp(16px, 3vw, 26px);
 }
 
-#merchant-finance .cashbook-standalone header,
+:is(#merchant-finance, #company-cashboxes) .cashbook-standalone header,
 .cashbox-card-title {
   display: flex;
   align-items: center;
@@ -67,8 +67,8 @@
   gap: 10px;
 }
 
-#merchant-finance .cashbook-standalone h2,
-#merchant-finance .cashbox-card-title h3 {
+:is(#merchant-finance, #company-cashboxes) .cashbook-standalone h2,
+:is(#merchant-finance, #company-cashboxes) .cashbox-card-title h3 {
   margin: 0;
 }
 
@@ -78,13 +78,13 @@
   gap: 8px;
 }
 
-#merchant-finance .cashbook-secondary {
+:is(#merchant-finance, #company-cashboxes) .cashbook-secondary {
   background: #fff;
   color: #25466d;
   border-color: #cbd8e9;
 }
 
-#merchant-finance .cashbook-feedback:not(:empty) {
+:is(#merchant-finance, #company-cashboxes) .cashbook-feedback:not(:empty) {
   padding: 10px 14px;
   margin-block: 0 16px;
   border-inline-start: 3px solid #2c5282;
@@ -92,15 +92,15 @@
   background: #eaf1fa;
 }
 
-#merchant-finance .cashbook-feedback:empty {
+:is(#merchant-finance, #company-cashboxes) .cashbook-feedback:empty {
   display: none;
 }
 
-#merchant-finance .cashbook-standalone .cashbook-catalog {
+:is(#merchant-finance, #company-cashboxes) .cashbook-standalone .cashbook-catalog {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
 }
 
-#merchant-finance .cashbox-state {
+:is(#merchant-finance, #company-cashboxes) .cashbox-state {
   border-radius: 6px;
   padding: 2px 8px;
   background: #edf1f6;
@@ -108,32 +108,32 @@
   font-size: 0.85rem;
 }
 
-#merchant-finance .cashbox-state[data-status="ACTIVE"] {
+:is(#merchant-finance, #company-cashboxes) .cashbox-state[data-status="ACTIVE"] {
   background: #e6f3ed;
   color: #22593d;
 }
 
-#merchant-finance .cashbook-standalone section {
+:is(#merchant-finance, #company-cashboxes) .cashbook-standalone section {
   padding: 0;
   margin: 0;
   box-shadow: none;
   border: 0;
 }
 
-#merchant-finance .cashbook-standalone details {
+:is(#merchant-finance, #company-cashboxes) .cashbook-standalone details {
   margin-block: 12px;
 }
 
-#merchant-finance .cashbook-summary {
+:is(#merchant-finance, #company-cashboxes) .cashbook-summary {
   padding: 16px;
   margin-block: 0 16px;
 }
 
-#merchant-finance .cashbook-operation-form {
+:is(#merchant-finance, #company-cashboxes) .cashbook-operation-form {
   max-width: 680px;
 }
 
-#merchant-finance .cashbook-history {
+:is(#merchant-finance, #company-cashboxes) .cashbook-history {
   margin-block-start: 18px;
   border-top: 1px solid #dbe4ef;
 }

@@ -8,21 +8,34 @@ const fields=['pk','sk','ownerId','businessId','draftVersion','draftHash','event
 async function send(event,{db,getMessaging,tokensTable,cognito=new CognitoIdentityProviderClient({}),now=Date.now,
  dryRun=false,production,processedTokenHashes=[],saveProgress,canSend=()=>true}){
  const {staff:S,merchants:B,platform:P,deletion:L,pool}=production??staging;
- if(!event||event.httpMethod||event.requestContext||event.action!=='commercial_notice'||!/^(?:DISCOUNT_FUNDING|DELIVERY_FUNDING)#[A-Za-z0-9_:#.-]{1,150}$/.test(event.pk||'')||!/^NOTICE#[1-9]\d*$/.test(event.sk||''))return {cancelled:true};
+ if(!event||event.httpMethod||event.requestContext||event.action!=='commercial_notice'||!/^(?:DISCOUNT_FUNDING|DELIVERY_FUNDING|COMMERCIAL_AGREEMENT|AGREEMENT_NOTICE)#[A-Za-z0-9_:#.-]{1,150}$/.test(event.pk||'')||!/^NOTICE#[1-9]\d*$/.test(event.sk||''))return {cancelled:true};
  const readFields=production?[...fields,'organizationId']:fields;
  const get=async(table,key)=>(await db.send(new GetCommand({TableName:table,Key:key,ConsistentRead:true,ProjectionExpression:readFields.map((_,i)=>'#f'+i).join(','),ExpressionAttributeNames:Object.fromEntries(readFields.map((f,i)=>['#f'+i,f]))}))).Item;
- const notice=await get(S,{pk:event.pk,sk:event.sk});if(!notice||!['PENDING','RETRY'].includes(notice.status)||!notice.ownerId||!notice.businessId||!Array.isArray(notice.sentTokenHashes)||!Number.isFinite(Date.parse(notice.expiresAt))||Date.parse(notice.expiresAt)<=now())return {cancelled:true};
- const merchantKey={businessId:notice.businessId},draftKey={pk:event.pk,sk:'DRAFT'};
- const validDraft=draft=>draft&&draft.kind===(event.pk.startsWith('DELIVERY_FUNDING#')?'DELIVERY':'FUNDING')&&draft.hash===notice.draftHash&&draft.version===notice.draftVersion&&!draft.publishedVersion&&
+ const agreement=event.pk.startsWith('COMMERCIAL_AGREEMENT#')||event.pk.startsWith('AGREEMENT_NOTICE#');
+ if(agreement&&(production?event.pk.startsWith('AGREEMENT_NOTICE#'):event.pk.startsWith('COMMERCIAL_AGREEMENT#')))return {cancelled:true};
+ const agreementPk=agreement?'COMMERCIAL_AGREEMENT#'+event.pk.split('#').slice(1).join('#'):event.pk;
+ const draftTable=agreement?P:S;
+ let notice;
+ if(agreement&&production){
+  const version=Number(event.sk.split('#')[1]);
+  const frozen=await get(P,{pk:event.pk,sk:'DRAFT_VERSION#'+version});
+  if(frozen?.kind!=='AGREEMENT'||frozen.version!==version)return {cancelled:true};
+  notice=require('../../staff-service/commercial-notices').notice(frozen);
+ }else{
+  notice=await get(S,{pk:event.pk,sk:event.sk});
+ }
+ if(!notice||!['PENDING','RETRY'].includes(notice.status)||!notice.ownerId||!notice.businessId||!Array.isArray(notice.sentTokenHashes)||!Number.isFinite(Date.parse(notice.expiresAt))||Date.parse(notice.expiresAt)<=now())return {cancelled:true};
+ const merchantKey={businessId:notice.businessId},draftKey={pk:agreementPk,sk:'DRAFT'};
+ const validDraft=draft=>draft&&draft.kind===(agreement?'AGREEMENT':event.pk.startsWith('DELIVERY_FUNDING#')?'DELIVERY':'FUNDING')&&draft.hash===notice.draftHash&&draft.version===notice.draftVersion&&!draft.publishedVersion&&
   draft.ownerId===notice.ownerId&&draft.businessIds?.includes(notice.businessId);
  const validBranch=(branch,draft)=>branch&&branch.ownerId===notice.ownerId&&branch.cognitoUserId===notice.ownerId&&
   !branch.deletionRequestId&&!branch.deletedAt&&!branch.isDeleted&&
   (!production||(branch.status==='approved'&&branch.organizationId&&branch.organizationId===draft.organizationId));
  const inactive=async(kind,id)=>await get(L,{pk:kind+'_LIFECYCLE#MERCHANT#'+id,sk:'META'});
- const consentKey={pk:event.pk,sk:'CONSENT#'+notice.draftVersion};
- const noLongerPending=async()=>Date.parse(notice.expiresAt)<=now()||await get(S,consentKey)||
+ const consentKey={pk:agreementPk,sk:'CONSENT#'+notice.draftVersion};
+ const noLongerPending=async()=>Date.parse(notice.expiresAt)<=now()||await get(draftTable,consentKey)||
   await inactive('ACCOUNT',notice.ownerId)||await inactive('BUSINESS',notice.businessId);
- const [draft,branch]=await Promise.all([get(S,draftKey),get(B,merchantKey)]);
+ const [draft,branch]=await Promise.all([get(draftTable,draftKey),get(B,merchantKey)]);
  if(!validDraft(draft)||!validBranch(branch,draft)||await noLongerPending())return {cancelled:true};
  const merchantPolicy=async()=>(await db.send(new GetCommand({TableName:S,
   Key:{pk:'OPERATIONAL_SETTINGS#MERCHANT_STAFF_PERMISSIONS',sk:'CURRENT'},ConsistentRead:true,
@@ -30,7 +43,7 @@ async function send(event,{db,getMessaging,tokensTable,cognito=new CognitoIdenti
  const isManager=require('../../staff-service/commercial-party').manager;
  const alreadyProcessed=new Set([...notice.sentTokenHashes,...processedTokenHashes]);
  const subjects=new Set([notice.ownerId]);let membersCursor;
- for(let page=0;page<5;page++){
+ for(let page=0;!agreement&&page<5;page++){
   const q=await db.send(new QueryCommand({TableName:P,KeyConditionExpression:'pk=:pk AND begins_with(sk,:prefix)',ExpressionAttributeValues:{':pk':'BRANCH#'+notice.businessId,':prefix':'MEMBER#'},ProjectionExpression:fields.map((_,i)=>'#f'+i).join(','),ExpressionAttributeNames:Object.fromEntries(fields.map((f,i)=>['#f'+i,f])),ConsistentRead:true,Limit:100,...(membersCursor?{ExclusiveStartKey:membersCursor}:{})}));
   let policy;
   for(const member of q.Items||[]){if(member.permissionSchema===2&&!policy)policy=await merchantPolicy();
@@ -75,13 +88,13 @@ async function send(event,{db,getMessaging,tokensTable,cognito=new CognitoIdenti
   const group=production?await currentDevices(subjectId,candidates):candidates;
   if(!group.length)continue;
   if(production){
-   const [liveDraft,liveBranch]=await Promise.all([get(S,draftKey),get(B,merchantKey)]);
+   const [liveDraft,liveBranch]=await Promise.all([get(draftTable,draftKey),get(B,merchantKey)]);
    if(!validDraft(liveDraft)||!validBranch(liveBranch,liveDraft)||await noLongerPending())return {cancelled:true};
    if(!canSend())throw Error('NOTICE_RETRY_TIME_BUDGET');
   }
   messaging??=await getMessaging();
   const priorCount=sentTokenHashes.length,priorDelivered=delivered;
-  const result=await messaging.sendEachForMulticast({tokens:group,notification:{title:draft.kind==='DELIVERY'?'عرض توصيل بانتظار موافقتك':'طلب مشاركة في خصم',body:draft.kind==='DELIVERY'?'أرسلت المنصة عرض توصيل. راجع الشروط؛ موافقتك تفعّله وفق مدته.':'لديك طلب مشاركة ينتظر موافقتك. افتح التطبيق لمراجعة الشروط.'},data:{type:'commercial_sharing_requested',action:'commercial_sharing_requested',subjectId,businessId:notice.businessId,sharingId:draft.id,requestKind:draft.kind,draftVersion:String(draft.version),eventId:notice.eventId,updatedAt:notice.createdAt},android:{priority:'high',collapseKey:production?createHash('sha256').update(notice.eventId).digest('hex'):notice.eventId,notification:{sound:'default'}},apns:{headers:{'apns-priority':'10','apns-push-type':'alert','apns-collapse-id':createHash('sha256').update(notice.eventId).digest('hex')},payload:{aps:{sound:'default'}}}});
+  const result=await messaging.sendEachForMulticast({tokens:group,notification:{title:agreement?'اتفاقية تجارية بانتظار موافقتك':draft.kind==='DELIVERY'?'عرض توصيل بانتظار موافقتك':'طلب مشاركة في خصم',body:agreement?'أرسلت المنصة اتفاقية تجارية. افتح التطبيق لمراجعة الشروط.':draft.kind==='DELIVERY'?'أرسلت المنصة عرض توصيل. راجع الشروط؛ موافقتك تفعّله وفق مدته.':'لديك طلب مشاركة ينتظر موافقتك. افتح التطبيق لمراجعة الشروط.'},data:{type:'commercial_sharing_requested',action:'commercial_sharing_requested',subjectId,businessId:notice.businessId,sharingId:draft.id,requestKind:draft.kind,draftVersion:String(draft.version),eventId:notice.eventId,updatedAt:notice.createdAt},android:{priority:'high',collapseKey:production?createHash('sha256').update(notice.eventId).digest('hex'):notice.eventId,notification:{sound:'default'}},apns:{headers:{'apns-priority':'10','apns-push-type':'alert','apns-collapse-id':createHash('sha256').update(notice.eventId).digest('hex')},payload:{aps:{sound:'default'}}}});
   if(result.responses?.length!==group.length)throw Error('NOTICE_PROVIDER_RESPONSE_INVALID');
   result.responses.forEach((r,index)=>{const hash=createHash('sha256').update(group[index]).digest('hex');if(r.success)delivered++;if(r.success||['messaging/registration-token-not-registered','messaging/invalid-registration-token'].includes(r.error?.code))sentTokenHashes.push(hash);else {failureHashes.push(hash);failureCodes.push(/^messaging\/[a-z-]+$/.test(r.error?.code||'')?r.error.code:'PROVIDER_UNAVAILABLE');}});
   if(saveProgress&&sentTokenHashes.length>priorCount)await saveProgress(sentTokenHashes.slice(priorCount),delivered>priorDelivered);

@@ -4,7 +4,7 @@ import {
   AdminGetUserCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { docClient, TABLES, GetCommand, TransactWriteCommand } from "./db";
-import { runtimeDb } from "./merchantDeviceWallet";
+import { runtimeDb, projectDeviceReads } from "./merchantDeviceWallet";
 import { MobileAccount } from "./transferIdentity";
 import { getTransferSettings, baghdadDay } from "./transferSettings";
 import {
@@ -66,8 +66,70 @@ const keys: Record<string, string[]> = {
   ],
   cancel: ["requestId", "recipientWalletId", "amount", "reason"],
 };
+const productionDeviceTables = new Map([
+  ["staging-MerchantPlatform", "wizz-production-MerchantPlatform"],
+  ["WhizzMerchants_Businesses", "wizz-production-Merchants"],
+  ["staging-AccountDeletion", "wizz-production-AccountDeletion"],
+  ["staging-PlatformStaff", "wizz-production-PlatformStaff"],
+]);
+
+export function deviceTransferTable(table: string): string {
+  const binding = productionDeviceTables.get(table);
+  if (!binding) throw new Error("DEVICE_TRANSFER_TABLE_NOT_CONFIGURED");
+  return binding;
+}
+
+export function deviceTransferProductionEnabled(env = process.env): boolean {
+  const expected = {
+    AWS_REGION: "us-east-1",
+    WALLETS_TABLE: "wizz-production-Wallets",
+    LEDGER_TABLE: "wizz-production-LedgerEntries",
+    HOLDS_TABLE: "wizz-production-Holds",
+    TOPUP_REQUESTS_TABLE: "wizz-production-TopupRequests",
+    IDEMPOTENCY_KEYS_TABLE: "wizz-production-IdempotencyKeys",
+    AUDIT_LOG_TABLE: "wizz-production-AuditLog",
+    MERCHANTS_TABLE: "wizz-production-Merchants",
+    DRIVERS_TABLE: "wizz-production-Drivers",
+    WALLET_NOTIFICATIONS_TABLE: "wizz-production-WalletNotifications",
+    MERCHANT_USER_POOL_ID: "us-east-1_2sKZ4fGbZ",
+    CUSTOMER_USER_POOL_ID: "us-east-1_rNtNKVsVf",
+    MERCHANT_STAFF_PERMISSION_MODE: "CENTRAL",
+  };
+  return env.ENVIRONMENT === "production" &&
+    env.PRODUCTION_DEVICE_TRANSFERS_ENABLED === "true" &&
+    Object.entries(expected).every(([key, value]) => env[key] === value) &&
+    /^arn:aws:secretsmanager:us-east-1:746727375268:secret:wizz\/production\/(?:finance\/transfer-otp|merchant\/otp)-[A-Za-z0-9]{6}$/
+      .test(env.TRANSFER_OTP_SECRET_ARN ?? "");
+}
+
+function transferStage(event: any): "staging" | "production" | null {
+  if (process.env.ENVIRONMENT === "staging") return "staging";
+  const stage = event.requestContext?.stage;
+  if (stage !== "production" || !deviceTransferProductionEnabled()) return null;
+  return "production";
+}
+
+function productionDeviceGuard(item: {ConditionCheck: {TableName: string}}) {
+  const check = item.ConditionCheck;
+  return {ConditionCheck: {...check, TableName: deviceTransferTable(check.TableName)}};
+}
+
+const productionDeviceDb = {
+  send(command: any) {
+    if (!(command instanceof GetCommand) && !/^GetCommand\d*$/.test(command.constructor.name)) {
+      throw new Error("DEVICE_TRANSFER_READ_NOT_CONFIGURED");
+    }
+    return docClient.send(new GetCommand({
+      ...command.input, TableName: deviceTransferTable(command.input.TableName),
+    }));
+  },
+};
+
 export async function deviceFinance(event: any) {
-  if (process.env.ENVIRONMENT !== "staging") fail("NOT_FOUND", 404);
+  const stage = transferStage(event);
+  if (!stage) fail("NOT_FOUND", 404);
+  const production = stage === "production";
+  const deviceDb = production ? projectDeviceReads(productionDeviceDb) : runtimeDb;
   const action =
     typeof event.path === "string" && event.path.startsWith(base)
       ? event.path.slice(base.length)
@@ -93,20 +155,21 @@ export async function deviceFinance(event: any) {
     event.headers?.Authorization || event.headers?.authorization || "",
   )?.[1];
   if (!token) fail("DEVICE_REVOKED", 401);
-  const access = await devices.reception(runtimeDb, token),
+  const access = await devices.reception(deviceDb, token),
     { b, d } = access,
-    staff = await devices.employeeAccess(runtimeDb, event, access);
+    staff = await devices.employeeAccess(deviceDb, event, access);
   if (!staff.authorization?.permissions.includes("finance.transfer"))
     fail("PERMISSION_REQUIRED");
-  const guards = [...devices.guards(b), devices.check(d), ...staff.common];
-  const prove = () => devices.tx(runtimeDb, guards);
+  const sessionGuards = [...devices.guards(b), devices.check(d), ...staff.common];
+  const guards = production ? sessionGuards.map(productionDeviceGuard) : sessionGuards;
+  const prove = () => devices.tx(docClient, guards);
   await prove();
   const walletId = "WALLET#MERCHANT#" + b.businessId;
   const audit = (operation: any, actionName: string) => {
     const time = new Date().toISOString();
     return {
       Put: {
-        TableName: "staging-MerchantPlatform",
+        TableName: production ? deviceTransferTable("staging-MerchantPlatform") : "staging-MerchantPlatform",
         Item: {
           pk: "BRANCH#" + b.businessId,
           sk: "STAFF_AUDIT#OPERATIONS#" + time + "#" + randomUUID(),
@@ -306,8 +369,12 @@ export async function deviceFinance(event: any) {
 }
 export async function handler(event: any) {
   if (event.type === "TOKEN") {
-    if (process.env.ENVIRONMENT !== "staging") throw Error("Unauthorized");
-    return devices.authorizer(runtimeDb, event);
+    if (process.env.ENVIRONMENT === "staging") return devices.authorizer(runtimeDb, event);
+    if (!deviceTransferProductionEnabled() ||
+        !/^arn:aws:execute-api:us-east-1:746727375268:[a-z0-9]{10}\/production\/(GET|POST)\/wallet\/branch-device\/transfers\//.test(event.methodArn ?? "")) {
+      throw Error("Unauthorized");
+    }
+    return devices.authorizer(projectDeviceReads(productionDeviceDb), event);
   }
   try {
     return buildSuccessResponse(await deviceFinance(event));

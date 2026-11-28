@@ -170,6 +170,10 @@ test('production review verifies the original submission and creates exactly one
   assert.equal(created.isActive, false);
   assert.equal(created.operatingStatus, 'OFFLINE');
   assert.equal(created.onboardingComplete, false);
+  const wallet = f.transactions[0].find(op => op.Put?.TableName === 'wizz-production-Wallets').Put.Item;  assert.equal(wallet.walletId,'WALLET#MERCHANT#'+businessId);
+  assert.equal(wallet.ownerId,businessId);
+  assert.equal(wallet.availableBalance,0);
+  assert.equal(wallet.lockedBalance,0);
   assert.equal(f.transactions[0].some(x => x.ConditionCheck?.Key.sk === 'SUBMISSION#' + requestId), true);
   assert.equal(f.transactions[0].some(x => x.ConditionCheck?.Key.sk === 'ASSET#' + assetId), true);
   assert.deepEqual(JSON.parse((await f.call('/applications/review', 'POST', input('APPROVE'))).body), {

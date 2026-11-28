@@ -13,10 +13,11 @@ function employeeDisplayName(profile, attributes){
  return attribute('name')||fullName||attribute('preferred_username')||profile.email?.trim()||'حساب الإدارة';
 }
 // Limited to the caller's identity. No invitation, role change, finance or other employee access.
-function createSessionApi({db,GetCommand,TransactWriteCommand,verifyAccessToken,liveIdentity,now=()=>Date.now()}){
+function createSessionApi({db,GetCommand,TransactWriteCommand,verifyAccessToken,liveIdentity,staffManagement,now=()=>Date.now()}){
  return async event=>{try{
   const finish=event.httpMethod==='POST'&&event.path==='/staff/enrollment/finish';
-  if(!finish&&!(event.httpMethod==='GET'&&event.path==='/staff/me'))return response(404,{error:'NOT_FOUND'});
+  const manage=staffManagement?.matches(event)===true;
+  if(!manage&&!finish&&!(event.httpMethod==='GET'&&event.path==='/staff/me'))return response(404,{error:'NOT_FOUND'});
   let c;try{c=await verifyAccessToken((event.headers?.Authorization||event.headers?.authorization||'').replace(/^Bearer\s+/i,''));}catch{deny('UNAUTHORIZED',401);}
   if(c?.iss!==`https://cognito-idp.us-east-1.amazonaws.com/${POOL}`||c.client_id!==CLIENT||c.token_use!=='access'||!c.sub||!c.username||!Number.isFinite(c.exp)||c.exp*1000<=now()||!Number.isInteger(c.auth_time)||c.auth_time*1000>now())deny('UNAUTHORIZED',401);
   const p=(await db.send(new GetCommand({TableName:TABLE,Key:{pk:'EMPLOYEE#'+c.sub,sk:'PROFILE'},ConsistentRead:true}))).Item;
@@ -27,6 +28,10 @@ function createSessionApi({db,GetCommand,TransactWriteCommand,verifyAccessToken,
   // An invited employee can reach MFA enrollment, but receives no operational permissions.
   if(p.status==='INVITED'&&p.activationApproved!==true)deny('ACTIVATION_APPROVAL_REQUIRED');
   if(p.status==='ACTIVE'&&!enrolled)deny('ADMIN_MFA_REQUIRED');
+  if(manage){
+   if(p.status!=='ACTIVE'||!enrolled)deny('ADMIN_MFA_REQUIRED');
+   return await staffManagement.route(event,p,c);
+  }
   if(finish){
    if(!enrolled)deny('ADMIN_MFA_REQUIRED');
    if(p.status==='ACTIVE')return response(200,{ok:true});
