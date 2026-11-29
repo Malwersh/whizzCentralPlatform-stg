@@ -17,7 +17,7 @@ async function getMessaging(){
 const digest=token=>createHash('sha256').update(token).digest('hex');
 const merchantPayoutPrefix='MERCHANT_PAYOUT_NOTICE#';
 const merchantPayoutEvent=/^MERCHANT_PAYOUT_NOTICE#[a-f0-9]{64}$/;
-const returnNoticeEvent=/^(?:RETURN_TASK_NOTICE|EXCEPTION_FINANCIAL_NOTICE)#[a-f0-9]{64}$/;
+const returnNoticeEvent=/^(?:(?:RETURN_TASK_NOTICE|EXCEPTION_FINANCIAL_NOTICE)#[a-f0-9]{64}|DRIVER_PAYOUT#DPO:[a-f0-9]{48}#[1-9][0-9]*)$/;
 const {returnNoticeAllowed,returnNoticeDeviceAllowed}=require('./return-notice-device');
 const supportReplyPrefix='CN:';
 const supportReplyEvent=/^CN:[a-f0-9]{64}$/;
@@ -77,10 +77,10 @@ function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTable
   names:{'#type':'type'},
   values:{':payout':'merchant_payout_updated',':merchant':'merchant'},
  }:returnNoticeTables?{
-  expression:' AND ((#type IN (:task, :driverFinance) AND recipientApp = :driver) OR (#type = :merchantFinance AND recipientApp = :merchant))',
+  expression:' AND ((#type IN (:task, :driverFinance, :driverPayout) AND recipientApp = :driver) OR (#type = :merchantFinance AND recipientApp = :merchant))',
   names:{'#type':'type'},
   values:{':task':'driver_return_task_updated',':driverFinance':'driver_exception_financial_updated',
-   ':merchantFinance':'merchant_exception_financial_updated',':driver':'driver',':merchant':'merchant'},
+   ':driverPayout':'wallet_cash_payout',':merchantFinance':'merchant_exception_financial_updated',':driver':'driver',':merchant':'merchant'},
  }:supportReplyTables?{
   expression:' AND #type IN (:noticeType, :complaintType) AND recipientApp = :noticeApp',
   names:{'#type':'type'},

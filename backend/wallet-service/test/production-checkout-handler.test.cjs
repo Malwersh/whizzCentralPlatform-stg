@@ -48,6 +48,8 @@ test('production checkout stores the order, quote consumption and merchant respo
   assert.equal(f.orders.size, 1);
   assert.equal(f.merchantEvents.size, 1);
   const savedOrder = [...f.orders.values()][0];
+  assert.equal(savedOrder.businessId, savedOrder.storeId);
+  assert.ok(savedOrder.businessId);
   assert.equal(savedOrder.commercialPricing.cashRounding.policy.version, cashRecord.version);
   assert.equal(savedOrder.commercialPricing.cashRounding.customerTotal.minorAmount,
     preview.json.commercial.customerTotal.minorAmount);

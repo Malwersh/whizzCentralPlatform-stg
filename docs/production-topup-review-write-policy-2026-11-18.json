@@ -1,0 +1,113 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "VerifyFinancialStaff",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:ConditionCheckItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-PlatformStaff",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": [
+            "EMPLOYEE#*"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ReviewPendingTopups",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:UpdateItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-TopupRequests"
+    },
+    {
+      "Sid": "CreditDriverAndPlatformAtomically",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:UpdateItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-Wallets",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": [
+            "WALLET#DRIVER#*",
+            "WALLET#PLATFORM"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "RecordTopupLedger",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:PutItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-LedgerEntries",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": [
+            "WALLET#DRIVER#*",
+            "WALLET#PLATFORM"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "TopupIdempotencyAndDailyLimit",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-IdempotencyKeys",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": [
+            "TOPUP_APPROVE#*",
+            "FINANCE_DAILY#*"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "VerifyOperatingLimits",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:ConditionCheckItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-IdempotencyKeys",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": [
+            "CONFIG#WALLET_OPERATING_LIMITS"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "QueueTopupDecisionNotification",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:PutItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-WalletNotifications"
+    },
+    {
+      "Sid": "RecordTopupAudit",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:PutItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-AuditLog"
+    }
+  ]
+}

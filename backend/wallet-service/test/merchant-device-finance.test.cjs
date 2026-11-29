@@ -2,9 +2,9 @@ const test=require('node:test'),assert=require('node:assert/strict'),{createHash
 process.env.ENVIRONMENT='staging';
 const {docClient,TABLES,GetCommand}=require('../dist/db');
 const {readMerchantDeviceWallet}=require('../dist/merchantDeviceWallet');
-const {deviceFinance}=require('../dist/merchantDeviceFinance');
+const {deviceFinance,deviceTransferProductionEnabled,deviceTransferTable}=require('../dist/merchantDeviceFinance');
 const hash=s=>createHash('sha256').update(s).digest('hex');
-function fixture(){process.env.IDEMPOTENCY_KEYS_TABLE='staging-IdempotencyKeys';
+function fixture({transfersEnabled=false}={}){process.env.IDEMPOTENCY_KEYS_TABLE='staging-IdempotencyKeys';
  const rows=new Map(),calls=[],audits=[],activities=[],d='11111111-1111-4111-8111-111111111111',s='22222222-2222-4222-8222-222222222222',secret='a'.repeat(43),sessionSecret='b'.repeat(43),T='staging-MerchantPlatform',pk='BRANCH#b';let race=false,auditFailure=false,activityFailure=false;
  const k=(table,key)=>table+'|'+JSON.stringify(key),put=(table,key,row)=>rows.set(k(table,key),{...key,...row}),get=(table,key)=>rows.get(k(table,key));
  put('WhizzMerchants_Businesses',{businessId:'b'},{ownerId:'owner',cognitoUserId:'owner',status:'approved',email:'hidden-owner-email'});
@@ -17,7 +17,7 @@ function fixture(){process.env.IDEMPOTENCY_KEYS_TABLE='staging-IdempotencyKeys';
  put(TABLES.WALLETS,{walletId:'WALLET#MERCHANT#b',sk:'META'},{ownerType:'MERCHANT',ownerId:'b',status:'ACTIVE',currency:'IQD',availableBalance:15000,lockedBalance:2000,secretPayment:'never-return'});
  docClient.send=async c=>{
   calls.push(c);const x=c.input,name=c instanceof GetCommand?'GetCommand':c.constructor.name;
-  if(name==='GetCommand'){if(x.Key.idempotencyKey==='CONFIG#TRANSFERS')return {};let row=structuredClone(get(x.TableName,x.Key));if(row&&x.ProjectionExpression){const fields=x.ProjectionExpression.split(',').map(n=>x.ExpressionAttributeNames?.[n.trim()]||n.trim());row=Object.fromEntries(fields.filter(f=>row[f]!==undefined).map(f=>[f,row[f]]));}return {Item:row};}
+  if(name==='GetCommand'){if(x.Key.idempotencyKey==='CONFIG#TRANSFERS')return transfersEnabled?{Item:{config:{...require('../dist/transferSettings').defaultTransferSettings,version:3,enabled:true}}}:{};let row=structuredClone(get(x.TableName,x.Key));if(row&&x.ProjectionExpression){const fields=x.ProjectionExpression.split(',').map(n=>x.ExpressionAttributeNames?.[n.trim()]||n.trim());row=Object.fromEntries(fields.filter(f=>row[f]!==undefined).map(f=>[f,row[f]]));}return {Item:row};}
   if(name==='QueryCommand')return {Items:[{walletId:'WALLET#MERCHANT#b',sk:'ts#one',amount:500,category:'TRANSFER',description:'حركة',metadata:{token:'secret'}},{walletId:'WALLET#MERCHANT#foreign',sk:'ts#foreign',amount:999}],LastEvaluatedKey:{walletId:'WALLET#MERCHANT#b',sk:'ts#one'}};
   if(name==='TransactWriteCommand'){
    const audited=x.TransactItems.some(op=>op.Put);
@@ -44,7 +44,7 @@ test('employee OTP targets the live verified employee phone and fences quota/cha
  try{
   CognitoIdentityProviderClient.prototype.send=async c=>{lookup=c.input;return {Enabled:true,UserStatus:'CONFIRMED',UserAttributes:[{Name:'sub',Value:'employee'},{Name:'phone_number',Value:'+9647800000000'},{Name:'phone_number_verified',Value:'true'}]};};
   SecretsManagerClient.prototype.send=async()=>({SecretString:JSON.stringify({apiKey:'synthetic-key',hmacKey:'synthetic-hmac'})});global.fetch=async(_url,options)=>{recipient=JSON.parse(options.body).phoneNumber;return {ok:true};};
-  const f=fixture(),input={requestId:'00000000-0000-4000-8000-000000000001',recipientWalletId:'WALLET#DRIVER#recipient',amount:5000,reason:'اختبار'};const result=await deviceFinance(event(f,'otp/send',input));assert.equal(lookup.Username,'employee');assert.equal(recipient,'9647800000000');assert.equal(result.phoneHint,'••••0000');assert.equal(result.digest,undefined);const writes=f.calls.filter(c=>c.constructor.name==='TransactWriteCommand');const challenge=writes.find(c=>c.input.TransactItems.some(x=>x.Put?.Item.digest));assert.ok(challenge.input.TransactItems.some(x=>x.ConditionCheck?.TableName==='staging-PlatformStaff'));assert.ok(challenge.input.TransactItems.some(x=>x.ConditionCheck?.Key.sk==='MEMBER#employee'));assert.ok(challenge.input.TransactItems.some(x=>x.Update?.Key.idempotencyKey?.includes('COOLDOWN#employee')));assert.equal(f.activities[0].action,'MERCHANT_STAFF_TRANSFER_VERIFICATION_REQUESTED');
+  const f=fixture({transfersEnabled:true}),input={requestId:'00000000-0000-4000-8000-000000000001',recipientWalletId:'WALLET#DRIVER#recipient',amount:5000,reason:'اختبار'};const result=await deviceFinance(event(f,'otp/send',input));assert.equal(lookup.Username,'employee');assert.equal(recipient,'9647800000000');assert.equal(result.phoneHint,'••••0000');assert.equal(result.digest,undefined);const writes=f.calls.filter(c=>c.constructor.name==='TransactWriteCommand');const challenge=writes.find(c=>c.input.TransactItems.some(x=>x.Put?.Item.digest));assert.ok(challenge.input.TransactItems.some(x=>x.ConditionCheck?.TableName==='staging-PlatformStaff'));assert.ok(challenge.input.TransactItems.some(x=>x.ConditionCheck?.Key.sk==='MEMBER#employee'));assert.ok(challenge.input.TransactItems.some(x=>x.Update?.Key.idempotencyKey?.includes('COOLDOWN#employee')));assert.equal(f.activities[0].action,'MERCHANT_STAFF_TRANSFER_VERIFICATION_REQUESTED');
  }finally{CognitoIdentityProviderClient.prototype.send=oldCognito;SecretsManagerClient.prototype.send=oldSecrets;global.fetch=oldFetch;}
 });
 test('disabled or unverified Cognito employee cannot request a transfer code',async()=>{
@@ -56,3 +56,26 @@ test('disabled or unverified Cognito employee cannot request a transfer code',as
 test('transfer history uses consistent branch-only reads and rejects a foreign row',async()=>{const f=fixture();await assert.rejects(deviceFinance(event(f,'history')),e=>e.code==='INVALID_LEDGER');const query=f.calls.find(c=>c.constructor.name==='QueryCommand');assert.equal(query.input.ConsistentRead,true);assert.equal(f.activities.length,0);});
 
 test('a revoked employee session returns a client authorization failure, never a fake server success',async()=>{const f=fixture();f.device.status='REVOKED';const response=await require('../dist/merchantDeviceFinance').handler(event(f));assert.equal(response.statusCode,401);assert.equal(JSON.parse(response.body).error.code,'DEVICE_REVOKED');assert.equal(f.activities.length,0);});
+
+
+test('device transfer production bindings reject staging identity, tables and verification secret',()=>{
+ const env={
+  ENVIRONMENT:'production',PRODUCTION_DEVICE_TRANSFERS_ENABLED:'true',AWS_REGION:'us-east-1',
+  WALLETS_TABLE:'wizz-production-Wallets',LEDGER_TABLE:'wizz-production-LedgerEntries',
+  HOLDS_TABLE:'wizz-production-Holds',TOPUP_REQUESTS_TABLE:'wizz-production-TopupRequests',
+  IDEMPOTENCY_KEYS_TABLE:'wizz-production-IdempotencyKeys',AUDIT_LOG_TABLE:'wizz-production-AuditLog',
+  MERCHANTS_TABLE:'wizz-production-Merchants',DRIVERS_TABLE:'wizz-production-Drivers',
+  WALLET_NOTIFICATIONS_TABLE:'wizz-production-WalletNotifications',
+  MERCHANT_USER_POOL_ID:'us-east-1_2sKZ4fGbZ',CUSTOMER_USER_POOL_ID:'us-east-1_rNtNKVsVf',
+  MERCHANT_STAFF_PERMISSION_MODE:'CENTRAL',
+  TRANSFER_OTP_SECRET_ARN:'arn:aws:secretsmanager:us-east-1:746727375268:secret:wizz/production/finance/transfer-otp-AAAAAA',
+ };
+ assert.equal(deviceTransferProductionEnabled(env),true);
+ for(const [key,value] of Object.entries({
+  PRODUCTION_DEVICE_TRANSFERS_ENABLED:'false',WALLETS_TABLE:'staging-Wallets',
+  MERCHANT_USER_POOL_ID:'us-east-1_staging',TRANSFER_OTP_SECRET_ARN:'arn:aws:secretsmanager:us-east-1:699561669180:secret:wizz/staging/otp-AAAAAA',
+ })) assert.equal(deviceTransferProductionEnabled({...env,[key]:value}),false,key);
+ assert.equal(deviceTransferTable('staging-AccountDeletion'),'wizz-production-AccountDeletion');
+ assert.equal(deviceTransferTable('staging-PlatformStaff'),'wizz-production-PlatformStaff');
+ assert.throws(()=>deviceTransferTable('any-table'),/DEVICE_TRANSFER_TABLE_NOT_CONFIGURED/);
+});

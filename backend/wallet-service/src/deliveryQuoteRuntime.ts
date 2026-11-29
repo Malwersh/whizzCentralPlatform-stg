@@ -16,3 +16,5 @@ export {createFinanceRollout} from './financeRollout';
 export {createStagingStorefrontPreview} from './storefrontPreview';
 
 export {createStagingStorefrontRoute} from './storefrontRoute';
+
+export {pointSelection317,createStagingPointStorefrontPreview317,reservePublicPointPreview317} from './storefrontPointPreview317';

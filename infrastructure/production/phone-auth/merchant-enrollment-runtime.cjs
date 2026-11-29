@@ -21,7 +21,7 @@ function createHttpHandler({env=process.env,initialize}){
    if(path.endsWith('/send'))return reply(200,await d.service.send(input,{sourceIp:event.requestContext?.identity?.sourceIp}));
    return reply(200,await d.service.verify(input));
   }catch(e){
-   const messages={INVALID_PHONE:'أدخل رقم هاتف عراقي صحيحًا',INVALID_CHALLENGE:'تحقق من رمز التحقق',INVALID_CODE:'رمز التحقق غير صحيح',CHALLENGE_EXPIRED:'انتهت صلاحية الرمز؛ اطلب رمزًا جديدًا',NAME_REQUIRED:'أدخل الاسم الكامل',LEGAL_ACCEPTANCE_REQUIRED:'اطلع على السياسات ووافق عليها للمتابعة',ACCOUNT_RECOVERY_REQUIRED:'تعذر إكمال التسجيل؛ تواصل مع الدعم لمراجعة الحساب',ACCOUNT_CLOSING:'هذا الحساب غير متاح للتسجيل',DELIVERY_FAILED:'تعذر إرسال الرمز؛ حاول بعد قليل'};
+   const messages={INVALID_PHONE:'أدخل رقم هاتف عراقي صحيحًا',INVALID_CHALLENGE:'تحقق من رمز التحقق',INVALID_CODE:'رمز التحقق غير صحيح',CHALLENGE_USED:'استُخدم هذا الرمز. اطلب رمزًا جديدًا لإكمال التسجيل',CHALLENGE_EXPIRED:'انتهت صلاحية الرمز؛ اطلب رمزًا جديدًا',NAME_REQUIRED:'أدخل الاسم الكامل',LEGAL_ACCEPTANCE_REQUIRED:'اطلع على السياسات ووافق عليها للمتابعة',ACCOUNT_RECOVERY_REQUIRED:'تعذر إكمال التسجيل؛ تواصل مع الدعم لمراجعة الحساب',ACCOUNT_CLOSING:'هذا الحساب غير متاح للتسجيل',DELIVERY_FAILED:'تعذر إرسال الرمز؛ حاول بعد قليل'};
    const code=e.code||e.message;
    if(messages[code])return reply(code==='ACCOUNT_CLOSING'?403:code==='ACCOUNT_RECOVERY_REQUIRED'?409:code==='DELIVERY_FAILED'?503:400,{code,message:messages[code]});
    if(['TransactionCanceledException','ConditionalCheckFailedException'].includes(e.name))return reply(429,{code:'TRY_LATER',message:'انتظر قليلًا قبل طلب رمز جديد'});

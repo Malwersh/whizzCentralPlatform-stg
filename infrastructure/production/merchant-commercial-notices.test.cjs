@@ -14,9 +14,9 @@ const scheduled = {source:'aws.events',account,region,'detail-type':'Scheduled E
 const context = {getRemainingTimeInMillis:()=>55000};
 const table = name => 'wizz-production-'+name;
 
-function fixture() {
+function fixture(kind = 'FUNDING') {
   let clock = Date.parse('2026-11-25T12:00:00.000Z'), failManager = false, consent = false;
-  const draft = {pk:'DISCOUNT_FUNDING#share',id:'share',kind:'FUNDING',version:1,hash:'h',
+  const draft = {pk:(kind==='AGREEMENT'?'COMMERCIAL_AGREEMENT#':'DISCOUNT_FUNDING#')+'share',id:'share',kind,version:1,hash:'h',
     ownerId:'owner',organizationId:'org',businessIds:['branch'],createdAt:new Date(clock).toISOString(),
     values:{effectiveTo:'2026-12-02T00:00:00.000Z'}};
   const branch = {businessId:'branch',ownerId:'owner',cognitoUserId:'owner',organizationId:'org',status:'approved'};
@@ -79,7 +79,13 @@ function fixture() {
     assert.equal(x.ConsistentRead,true);
     if (x.TableName===table('Merchants')) return {Item:branch};
     if (x.TableName===table('PushDeviceTokens')) return {Item:live.get(x.Key.token)};
-    if (x.TableName===table('MerchantPlatform')) return {Item:membership};
+    if (x.TableName===table('MerchantPlatform')) {
+      if (kind==='AGREEMENT' && x.Key.pk===draft.pk) {
+        if (['DRAFT','DRAFT_VERSION#1'].includes(x.Key.sk)) return {Item:draft};
+        return {Item:consent?{hash:draft.hash}:undefined};
+      }
+      return {Item:membership};
+    }
     if (x.TableName===table('AccountDeletion')) return {};
     assert.equal(x.TableName,table('PlatformStaff'));
     if (x.Key.sk==='CURRENT') return {Item:policy};
@@ -114,6 +120,20 @@ test('production invitation sends to the owner and authorized manager on persona
   }
   await f.handler(f.event,context);
   assert.equal(f.messages.length,2);
+});
+
+test('agreement notifies only the owner and suppresses accepted versions',async()=>{
+  const f=fixture('AGREEMENT');
+  await f.handler(f.event,context);
+  assert.equal(f.row.deliveryStatus,'SENT');
+  assert.deepEqual(f.messages.map(m=>m.tokens),[['owner-phone']]);
+  assert.equal(f.messages[0].data.requestKind,'AGREEMENT');
+  assert.equal(f.messages[0].data.eventId,'agreement:share:1');
+  const accepted=fixture('AGREEMENT');
+  accepted.consent();
+  await accepted.handler(accepted.event,context);
+  assert.equal(accepted.row.deliveryStatus,'SUPPRESSED');
+  assert.deepEqual(accepted.messages,[]);
 });
 
 test('scheduled recovery retries the failed recipient without resending to delivered recipients',async()=>{

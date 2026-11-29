@@ -110,6 +110,8 @@ test('production compensation posts only to production tables and closes after a
     const view = await service({action: 'READ', caseKey: 'CUSTOMER_CANCELLATION', orderId});
     assert.equal(view.item.driverFareCapIqd, 2750);
     assert.equal(view.item.branchId, 'branch1');
+    const {id, version} = order.commercialPricing.agreement;
+    assert.equal(view.item.agreementReference, `الاتفاقية التجارية ${id}، الإصدار ${version}`);
     assert.ok(!commands.some(input => input.TransactItems));
     const limit = employee.approvalLimit;
     employee.approvalLimit = 0;

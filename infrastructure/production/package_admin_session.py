@@ -4,11 +4,13 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 def bundle():
  files={}
- for name in ['index.cjs','session-api.cjs']:
-  files['admin-session/'+name]=(ROOT/'admin-session'/name).read_bytes()
+ for name in ['index.cjs','session-api.cjs','staff-management.cjs']:
+  files['infrastructure/production/admin-session/'+name]=(ROOT/'admin-session'/name).read_bytes()
  for name in ['catalog.js','write-workflow.js','audit-trail.js']:
-  files['driver-review/'+name]=(ROOT/'driver-review'/name).read_bytes()
- files['index.js']=b"exports.handler=require('./admin-session/index.cjs').handler;\n"
+  files['infrastructure/production/driver-review/'+name]=(ROOT/'driver-review'/name).read_bytes()
+ for name in ['staff-management.js','invitations.js','catalog.js','write-workflow.js','audit-trail.js','financial-audit-read.js','company-accounts.js','company-accounting.js','company-chart.js']:
+  files['backend/staff-service/'+name]=(ROOT.parent.parent/'backend/staff-service'/name).read_bytes()
+ files['index.js']=b"exports.handler=require('./infrastructure/production/admin-session/index.cjs').handler;\n"
  # Reuse the exact locked dependency tree already tested for the review service.
  source=ROOT/'driver-review';lock=json.loads((source/'package-lock.json').read_text())
  if not (source/'node_modules/aws-jwt-verify/package.json').is_file():raise RuntimeError('Install the locked review dependencies with npm ci before packaging')

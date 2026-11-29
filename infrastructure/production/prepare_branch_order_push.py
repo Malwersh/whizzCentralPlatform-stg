@@ -84,6 +84,7 @@ def build():
             dynamodb('PlatformStaff','GetItem',SOUND),
             dynamodb('PushDeviceTokens','GetItem',DEVICES),
             allow('dynamodb:Query',table('PushDeviceTokens/index/BusinessIdIndex')),
+            allow('dynamodb:Query',table('PushDeviceTokens/index/SubjectIdIndex')),
             dynamodb('WalletNotifications','GetItem',EVENTS),
             mark,remove,
             allow('secretsmanager:GetSecretValue',ref('FirebaseProductionSecretArn')),

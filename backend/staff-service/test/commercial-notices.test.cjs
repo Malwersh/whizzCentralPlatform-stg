@@ -24,3 +24,22 @@ test('delivery notice shares owner/manager targeting with a distinct event and n
  const r=await send({action:'commercial_notice',pk:deliveryPk,sk:'NOTICE#1'},f.ctx);assert.equal(r.complete,true);assert.equal(f.messages[0].notification.title,'عرض توصيل بانتظار موافقتك');assert.equal(f.messages[0].data.requestKind,'DELIVERY');assert.equal(f.messages[0].data.eventId,'delivery:share:1');assert.equal(f.messages[0].data.policy,undefined);
  f.draft.kind='FUNDING';assert.equal((await send({action:'commercial_notice',pk:deliveryPk,sk:'NOTICE#1'},f.ctx)).cancelled,true);
 });
+
+test('staging agreement uses its own notice key and sends only to the owner', async () => {
+ const f=setup();
+ Object.assign(f.draft,{pk:'COMMERCIAL_AGREEMENT#share',kind:'AGREEMENT',values:{effectiveTo:null}});
+ Object.assign(f.row,notice(f.draft,{staging:true}));
+ const original=f.ctx.db.send;
+ f.ctx.db.send=async c=>{
+  if(c.input.Key?.sk==='DRAFT'){
+   assert.equal(c.input.TableName,'staging-MerchantPlatform');
+   assert.equal(c.input.Key.pk,f.draft.pk);
+  }
+  return original(c);
+ };
+ const result=await send({action:'commercial_notice',pk:f.row.pk,sk:f.row.sk},f.ctx);
+ assert.equal(result.delivered,1);
+ assert.deepEqual(f.messages[0].tokens,['personal']);
+ assert.equal(f.messages[0].data.requestKind,'AGREEMENT');
+ assert.equal(f.messages[0].data.eventId,'agreement:share:1');
+});

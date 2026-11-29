@@ -51,7 +51,7 @@ function createHandler({db, messaging, stream, clock = Date.now, cognito}) {
       throw error;
     }
 
-    const valid = /^DISCOUNT_FUNDING#[A-Za-z0-9_:#.-]{1,150}$/.test(item?.noticePk ?? '') &&
+    const valid = /^(?:DISCOUNT_FUNDING|COMMERCIAL_AGREEMENT)#[A-Za-z0-9_:#.-]{1,150}$/.test(item?.noticePk ?? '') &&
       /^NOTICE#[1-9]\d*$/.test(item?.noticeSk ?? '') && eventId === outboxId(item.noticePk,item.noticeSk) &&
       Number.isFinite(Date.parse(item.createdAt)) && Number.isFinite(Date.parse(item.expiresAt));
     let delivered = item.deliveredAny === true;

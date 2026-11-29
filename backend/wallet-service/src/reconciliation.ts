@@ -1,5 +1,6 @@
 import { docClient, TABLES, ScanCommand, GetCommand } from './db';
 import {summarizeLedger} from './ledgerEffects';
+import {isFinancialOrderProduction, walletBindings} from './walletBindings';
 
 export function reconcile(wallets: any[], holds: any[], ledger: any[], now = Date.now(), payoutRows: any[] = []) {
   const issues: any[] = [], valid=(n:any)=>Number.isSafeInteger(n)&&n>=0;
@@ -65,9 +66,21 @@ async function readTable(TableName: string, deadline = Date.now()+20000) {
   }
   return {rows,complete:false,status:'SIZE_LIMIT'};
 }
+export function reconciliationSources(env: NodeJS.ProcessEnv = process.env) {
+  if (!isFinancialOrderProduction(env)) {
+    return {wallets:TABLES.WALLETS, holds:TABLES.HOLDS, ledger:TABLES.LEDGER, payouts:'staging-MerchantPlatform'};
+  }
+  const {tables} = walletBindings({...env, ENVIRONMENT:'production'});
+  if (env.MERCHANT_PLATFORM_TABLE !== 'wizz-production-MerchantPlatform') {
+    throw Error('WALLET_RECONCILIATION_BINDING_NOT_CONFIGURED');
+  }
+  return {wallets:tables.WALLETS, holds:tables.HOLDS, ledger:tables.LEDGER, payouts:env.MERCHANT_PLATFORM_TABLE};
+}
+
 export async function reconciliationReport() {
+  const sources = reconciliationSources();
   const startedAt = new Date().toISOString(),deadline=Date.now()+20000;
-  const [wallets, holds, ledger] = await Promise.all([readTable(TABLES.WALLETS,deadline), readTable(TABLES.HOLDS,deadline), readTable(TABLES.LEDGER,deadline)]);
+  const [wallets, holds, ledger] = await Promise.all([readTable(sources.wallets,deadline), readTable(sources.holds,deadline), readTable(sources.ledger,deadline)]);
   let complete = wallets.complete && holds.complete && ledger.complete;
   const payouts:any[]=[];let payoutStatus=complete?'COMPLETE':'NOT_CHECKED';
   if(complete){
@@ -76,7 +89,7 @@ export async function reconciliationReport() {
       const remaining=deadline-Date.now();if(remaining<=0){complete=false;payoutStatus='TIME_LIMIT';break;}
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),remaining);
       try{
-        const page=await Promise.all(active.slice(i,i+20).map(w=>docClient.send(new GetCommand({TableName:'staging-MerchantPlatform',Key:{pk:'DRIVER_PAYOUT#'+w.ownerId,sk:'PAYOUT#'+w.driverPayoutActiveId},ConsistentRead:true,ProjectionExpression:'pk,sk,kind,driverId,payoutId,#s,amount',ExpressionAttributeNames:{'#s':'status'}}),{abortSignal:controller.signal})));
+        const page=await Promise.all(active.slice(i,i+20).map(w=>docClient.send(new GetCommand({TableName:sources.payouts,Key:{pk:'DRIVER_PAYOUT#'+w.ownerId,sk:'PAYOUT#'+w.driverPayoutActiveId},ConsistentRead:true,ProjectionExpression:'pk,sk,kind,driverId,payoutId,#s,amount',ExpressionAttributeNames:{'#s':'status'}}),{abortSignal:controller.signal})));
         if(Date.now()>deadline){complete=false;payoutStatus='TIME_LIMIT';break;}
         payouts.push(...page.flatMap(r=>r.Item?[r.Item]:[]));
       }catch{complete=false;payoutStatus=controller.signal.aborted?'TIME_LIMIT':'SOURCE_UNAVAILABLE';break;}

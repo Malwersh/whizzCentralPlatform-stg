@@ -53,6 +53,13 @@ def build():
     log = '/aws/lambda/' + NAME
     add('DeliveryQuotesLogs', 'AWS::Logs::LogGroup', {'LogGroupName': log, 'RetentionInDays': 90},
         DeletionPolicy='Retain', UpdateReplacePolicy='Retain')
+    point_route = 'storefront-point-preview'
+    add('PointPreviewRate', 'AWS::DynamoDB::Table', {
+        'TableName': 'wizz-production-StorefrontPointPreviewRate', 'BillingMode': 'PAY_PER_REQUEST',
+        'AttributeDefinitions': [{'AttributeName': name, 'AttributeType': 'S'} for name in ('pk', 'sk')],
+        'KeySchema': [{'AttributeName': 'pk', 'KeyType': 'HASH'}, {'AttributeName': 'sk', 'KeyType': 'RANGE'}],
+        'TimeToLiveSpecification': {'AttributeName': 'expiresAtEpoch', 'Enabled': True},
+    }, DeletionPolicy='Retain', UpdateReplacePolicy='Retain')
     quote_access = leading('CUSTOMER#*')
     policy = [
         allow(['logs:CreateLogStream', 'logs:PutLogEvents'],
@@ -65,8 +72,14 @@ def build():
         allow(['dynamodb:GetItem', 'dynamodb:ConditionCheckItem'],
               [table(name) for name in ('Customers', 'Addresses', 'Merchants', 'Regions', 'RegionsDerived', 'RegionNeighbors')]),
         allow(['dynamodb:GetItem', 'dynamodb:ConditionCheckItem'], table('PlatformStaff'),
-              leading('OPERATIONAL_SETTINGS#DELIVERY_PRICING', 'OPERATIONAL_SETTINGS#DELIVERY_OPERATIONS')),
-        allow(['dynamodb:GetItem', 'dynamodb:ConditionCheckItem'], table('MerchantPlatform'), leading('PERSON#*')),
+              leading('OPERATIONAL_SETTINGS#DELIVERY_PRICING', 'OPERATIONAL_SETTINGS#DELIVERY_OPERATIONS', 'DELIVERY_FUNDING#*', 'EMPLOYEE#*')),
+        allow(['dynamodb:GetItem', 'dynamodb:ConditionCheckItem'], table('MerchantPlatform'), leading('PERSON#*', 'BRANCH#*')),
+        allow('dynamodb:Query', table('MerchantPlatform'), leading('BRANCH#*')),
+        allow('dynamodb:GetItem', attr('PointPreviewRate','Arn'), leading('PUBLIC_POINT_PREVIEW#*')),
+        allow('dynamodb:PutItem', attr('PointPreviewRate','Arn'), {
+            **leading('PUBLIC_POINT_PREVIEW#*'),
+            'StringEquals': {'dynamodb:EnclosingOperation': 'TransactWriteItems'},
+        }),
         allow(['dynamodb:GetItem', 'dynamodb:ConditionCheckItem'], table('AccountDeletion'),
               leading('BUSINESS_LIFECYCLE#MERCHANT#*', 'ACCOUNT_LIFECYCLE#MERCHANT#*')),
         allow('dynamodb:Query', table('RegionIndex/index/h3-index')),
@@ -83,7 +96,8 @@ def build():
            'AUDIT_LOG_TABLE', 'IDEMPOTENCY_KEYS_TABLE', 'ORDERS_TABLE', 'WALLET_LIFECYCLE_TABLE', 'STAFF_TABLE', 'OFFER_JOURNEY_TABLE')}
     env.update(ENVIRONMENT='production', USERS_TABLE='wizz-production-Customers', USER_POOL_ID=customer['poolId'],
                USER_POOL_CLIENT_ID=customer['clientId'], MAPBOX_SECRET_ARN=ref('MapboxRoutingSecretArn'),
-               DELIVERY_QUOTE_MAX_PER_MINUTE='5', DELIVERY_OPERATIONS_MODE='CENTRAL')
+               DELIVERY_QUOTE_MAX_PER_MINUTE='5', DELIVERY_OPERATIONS_MODE='CENTRAL',
+               STOREFRONT_POINT_PREVIEW_ENABLED='true')
     add('DeliveryQuotesFunction', 'AWS::Lambda::Function', {
         'FunctionName': NAME, 'Runtime': 'nodejs22.x', 'Handler': 'production/customer-delivery-quotes.handler',
         'Role': attr('DeliveryQuotesRole', 'Arn'), 'Environment': {'Variables': env},
@@ -109,15 +123,33 @@ def build():
                             'Uri': sub('arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/'
                                        '${DeliveryQuotesFunction.Arn}/invocations')},
         })
+    add('PointPreviewPath', 'AWS::ApiGateway::Resource', {
+        'RestApiId': ref('Api'), 'ParentId': attr('Api', 'RootResourceId'), 'PathPart': point_route,
+    })
+    add('PointPreviewInvoke', 'AWS::Lambda::Permission', {
+        'Action': 'lambda:InvokeFunction', 'Principal': 'apigateway.amazonaws.com',
+        'FunctionName': ref('DeliveryQuotesFunction'), 'SourceAccount': ref('AWS::AccountId'),
+        'SourceArn': sub('arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/production/*/' + point_route),
+    })
+    for verb in ('POST', 'OPTIONS'):
+        key = 'PointPreview' + verb
+        methods.append(key)
+        props = json.loads(json.dumps(resources['DeliveryQuotes' + verb]['Properties']))
+        props['ResourceId'] = ref('PointPreviewPath')
+        add(key, 'AWS::ApiGateway::Method', props)
     stage = resources['Stage']['Properties']
     previous = stage['DeploymentId']['Ref']
     deployment = resources.pop(previous)
-    deployment['DependsOn'] += [*methods, 'DeliveryQuotesInvoke']
-    key = previous + 'DeliveryQuotes'
+    deployment['DependsOn'] += [*methods, 'DeliveryQuotesInvoke', 'PointPreviewInvoke']
+    key = previous + 'DeliveryQuotesPointPreview'
     resources[key] = deployment
     stage['DeploymentId'] = ref(key)
     stage['MethodSettings'].append({
         'ResourcePath': '/~1' + ROUTE, 'HttpMethod': 'POST',
+        'ThrottlingBurstLimit': 10, 'ThrottlingRateLimit': 5, 'DataTraceEnabled': False,
+    })
+    stage['MethodSettings'].append({
+        'ResourcePath': '/~1' + point_route, 'HttpMethod': 'POST',
         'ThrottlingBurstLimit': 10, 'ThrottlingRateLimit': 5, 'DataTraceEnabled': False,
     })
     return template

@@ -54,3 +54,24 @@ test('genuine accepted tariff and agreement minimum precede calculated fee witho
 test('altered terms and duplicate agreement indexes reject',async()=>{const f=setup(),a=agreement(f);a.termsHash='0'.repeat(64);await assert.rejects(f.preview());const g=setup();agreement(g);g.indexes.push({...g.indexes[0]});await assert.rejects(g.preview(),/SCOPE_MISMATCH/);});
 test('public rate is IP-hashed, capped and writes only quota row',async()=>{let old;const calls=[];const db={async send(c){calls.push(c.input);if(c.constructor.name==='GetCommand')return{Item:old};const op=c.input.TransactItems[0].Put;assert.equal(op.TableName,'staging-StorefrontPointPreviewRate');old=op.Item;return{};}};for(let i=0;i<2;i++)await reserve({db,sourceIp:'192.0.2.1',maxPerMinute:2,now:()=>100000});await assert.rejects(reserve({db,sourceIp:'192.0.2.1',maxPerMinute:2,now:()=>100000}),e=>e.code==='QUOTE_RATE_LIMITED');assert(!JSON.stringify(calls).includes('192.0.2.1'));assert.equal(old.count,2);assert(!('subjectId'in old));});
 test('rate fails with missing gateway IP or unavailable database',async()=>{await assert.rejects(reserve({db:{send:async()=>assert.fail()},sourceIp:'',maxPerMinute:2}));await assert.rejects(reserve({db:{send:async()=>{throw Error('offline');}},sourceIp:'192.0.2.1',maxPerMinute:2}));});
+
+test('production guest preview quota writes only to the production rate table', async () => {
+ const previous={ENVIRONMENT:process.env.ENVIRONMENT,STAGE:process.env.STAGE,
+  PLATFORM_ENVIRONMENT:process.env.PLATFORM_ENVIRONMENT,AWS_REGION:process.env.AWS_REGION};
+ try {
+  Object.assign(process.env,{ENVIRONMENT:'production',STAGE:'production',
+    PLATFORM_ENVIRONMENT:'production',AWS_REGION:'us-east-1'});
+  const calls=[];
+  await reserve({sourceIp:'192.0.2.7',maxPerMinute:5,now:()=>1700000000000,
+   db:{send:async command=>{calls.push(command.input);return {};}}});
+  assert.equal(calls[0].TableName,'wizz-production-StorefrontPointPreviewRate');
+  const put=calls[1].TransactItems[0].Put;
+  assert.equal(put.TableName,calls[0].TableName);
+  assert.match(put.Item.pk,/^PUBLIC_POINT_PREVIEW#[a-f0-9]{64}$/);
+  assert.equal(JSON.stringify(calls).includes('192.0.2.7'),false);
+ } finally {
+  for(const [key,value] of Object.entries(previous)){
+   if(value===undefined)delete process.env[key];else process.env[key]=value;
+  }
+ }
+});

@@ -51,9 +51,15 @@ def platform_shell_revision():
  sources=[ROOT/'admin-web'/name for name in SHELL_ASSETS]+[REPO/'frontend'/BRAND_ASSET]
  return hashlib.sha256(b''.join(path.read_bytes() for path in sources)).hexdigest()[:12]
 
-def render_platform_page(content,name,revision,*,support_enabled=False):
+def render_platform_page(content,name,revision,*,support_enabled=False,staff_management=False,audit_enabled=False,company_accounts=False,driver_cash_payout=False):
  nav=['<nav aria-label="أقسام الإدارة">']
- for label,links in NAVIGATION_GROUPS:
+ administration=(('staff','الموظفون والصلاحيات'),)+(('audit-trail','سجل التدقيق'),) if audit_enabled else (('staff','الموظفون والصلاحيات'),)
+ groups=(*NAVIGATION_GROUPS,('الإدارة',administration)) if staff_management else NAVIGATION_GROUPS
+ if company_accounts:
+  groups=tuple((label,links+(('financial-management','حسابات الشركة'),) if label=='المالية' else links) for label,links in groups)
+ if driver_cash_payout:
+  groups=tuple((label,links+(('driver-cash-payouts','صرف رصيد السائقين'),) if label=='المالية' else links) for label,links in groups)
+ for label,links in groups:
   nav.append(f'<span class="nav-group-label">{label}</span>')
   for slug,title in links:
    page=f'pages/{slug}.html'
@@ -81,7 +87,68 @@ def render_platform_page(content,name,revision,*,support_enabled=False):
  style='' if LAYOUT_STYLE in content else LAYOUT_STYLE
  return content.replace('</head>',f'<script src="/platform-shell.js?v={revision}" defer></script>'+style+'</head>',1)
 
-def build(output,vendors,*,support_socket_url=None):
+def staff_management_assets():
+ front=REPO/'frontend'
+ html=(front/'pages/staff.html').read_text()
+ content=re.search(r'<main[^>]*>(.*?)</main>',html,re.S)[1]
+ content=re.sub(r'<button class="menu-toggle".*?</button>','',content,count=1)
+ content=content.replace('href="settings.html"','href="/pages/dashboard.html"').replace('الإعدادات التشغيلية','الرئيسية').replace('href="finance.html"','href="/pages/wallets.html"')
+ style='<style>.table-wrap{overflow-x:auto}#change-form{display:grid;gap:12px}#change-form label{display:block}fieldset label{display:inline-block!important;margin:8px}#change-form textarea{width:100%}</style>'
+ scripts=['config.js','vendor/aws-sdk.min.js','vendor/amazon-cognito-identity.min.js','assets/js/auth-utils.js','assets/js/staff-invitation-ui.js','staff.js']
+ tags=''.join(f'<script src="/{name}" defer></script>' for name in scripts)
+ page='<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>الموظفون والصلاحيات</title><link rel="stylesheet" href="/portal.css"><link rel="stylesheet" href="/styles/staff-roles.css?v=1">'+style+tags+'</head><body><main>'+content+'</main></body></html>'
+ return {'pages/staff.html':page,'staff.js':(front/'staff.js').read_bytes(),'styles/staff-roles.css':(front/'styles/staff-roles.css').read_bytes(),'assets/js/staff-invitation-ui.js':(front/'assets/js/staff-invitation-ui.js').read_bytes()}
+
+def financial_audit_assets():
+ front=REPO/'frontend'
+ script=(front/'audit-trail.js').read_bytes()
+ version=hashlib.sha256(script).hexdigest()[:12]
+ page=re.sub(r'<script src="[^"]+"></script>','',(front/'pages/audit-trail.html').read_text())
+ names=['config.js','vendor/aws-sdk.min.js','vendor/amazon-cognito-identity.min.js','assets/js/auth-utils.js','audit-trail.js?v='+version]
+ scripts=''.join(f'<script src="/{name}" defer></script>' for name in names)
+ page=page.replace('</head>','<link rel="stylesheet" href="/portal.css">'+scripts+'</head>',1)
+ return {'pages/audit-trail.html':page,'audit-trail.js':script}
+
+def company_accounts_assets():
+ front=REPO/'frontend'
+ script=(front/'company-accounts.js').read_bytes()
+ style=(front/'styles/company-accounts.css').read_bytes()
+ revision=hashlib.sha256(script+style).hexdigest()[:12]
+ original=(front/'pages/financial-management.html').read_text()
+ main=re.search(r'<main[^>]*>(.*?)</main>',original,re.S)[1].replace('href="finance.html"','href="/pages/merchant-settlements.html"')
+ adapter=(ROOT/'admin-web/company-cashboxes-page.js').read_bytes()
+ adapter_version=hashlib.sha256(adapter).hexdigest()[:12]
+ main=main.replace('</header>', '</header><p><a class="subtle-link" href="#company-cashboxes">صناديق الشركة</a></p>'
+                   '<section class="finance-content" id="company-cashboxes" aria-label="صناديق الشركة"></section>',1)
+ names=['config.js','vendor/aws-sdk.min.js','vendor/amazon-cognito-identity.min.js','assets/js/auth-utils.js',
+        'company-accounts.js?v='+revision,'finance-print-company.js','merchant-cashboxes.js',
+        'company-cashboxes-page.js?v='+adapter_version]
+ scripts=''.join(f'<script src="/{name}" defer></script>' for name in names)
+ page=('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+       '<meta name="viewport" content="width=device-width,initial-scale=1"><title>حسابات الشركة</title>'
+       '<link rel="stylesheet" href="/portal.css">'
+       f'<link rel="stylesheet" href="/styles/company-accounts.css?v={revision}">'
+       '<link rel="stylesheet" href="/styles/finance-workflow.css"><link rel="stylesheet" href="/merchant-settlements.css?v=3">'
+       +scripts+'</head><body><main>'+main+'</main></body></html>')
+ return {'pages/financial-management.html':page,'company-accounts.js':script,'styles/company-accounts.css':style,'company-cashboxes-page.js':adapter}
+
+def driver_cash_payout_assets():
+ front=REPO/'frontend'
+ script=(front/'driver-cash-payouts.js').read_bytes()
+ version=hashlib.sha256(script).hexdigest()[:12]
+ names=['config.js','vendor/aws-sdk.min.js','vendor/amazon-cognito-identity.min.js',
+        'assets/js/auth-utils.js','finance-print-company.js','driver-cash-payouts.js?v='+version]
+ tags=''.join(f'<script src="/{name}" defer></script>' for name in names)
+ page=('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+       '<meta name="viewport" content="width=device-width,initial-scale=1">'
+       '<title>صرف رصيد السائقين</title><link rel="stylesheet" href="/portal.css">'+tags+
+       '</head><body><main><h1>صرف رصيد السائقين</h1>'
+       '<section id="driver-cash-payout-queue" class="card" aria-label="طلبات صرف السائقين"></section>'
+       '</main></body></html>')
+ return {'pages/driver-cash-payouts.html':page,'driver-cash-payouts.js':script}
+
+def build(output,vendors,*,support_socket_url=None,staff_management=False,audit_enabled=False,company_accounts=False,driver_cash_payout=False):
+ if audit_enabled and not staff_management:raise ValueError('Audit navigation requires the staff identity workspace')
  output=Path(output);vendors=Path(vendors)
  if output.exists() and any(output.iterdir()):raise ValueError('Output must be empty; never overwrite an existing deployment')
  evidence=json.loads((ROOT/'admin-web/vendor-sources.json').read_text())
@@ -119,6 +186,21 @@ def build(output,vendors,*,support_socket_url=None):
   path='assets/sounds/'+name
   write(path,(REPO/'frontend'/path).read_bytes())
  for source,target in [('dashboard.html','pages/dashboard.html'),('dashboard.css','dashboard.css'),('account-security.html','pages/account-security.html'),('notification-sounds.html','pages/notification-sounds.html'),('notification-sounds.js','notification-sounds.js'),('driver-delivery-settings.html','pages/driver-delivery-settings.html'),('settings-driver-map-329.js','settings-driver-map-329.js'),('settings-delivery-operations.js','settings-delivery-operations.js'),('portal.css','portal.css'),('portal.js','portal.js'),('wallets.html','pages/wallets.html'),('wallets.js','wallets.js'),('drivers.html','pages/drivers.html'),('drivers.js','drivers.js'),('driver-review.js','driver-review.js'),('regions.html','pages/regions.html'),('merchant-onboarding.html','pages/merchant-onboarding.html'),('merchant-onboarding.js','merchant-onboarding.js'),('customer-home.html','pages/customer-home.html'),('customer-interfaces.html','pages/customer-interfaces.html'),('customer-interfaces.js','customer-interfaces.js'),('customer-home.js','customer-home.js'),('customer-home-slides.js','customer-home-slides.js'),('customer-home.css','customer-home.css'),('merchants.html','pages/merchants.html'),('merchants.js','merchants.js'),('merchants.css','merchants.css'),('merchant-commercial.js','merchant-commercial.js')]:write(target,(ROOT/'admin-web'/source).read_bytes())
+ wallet_page=output/'pages/wallets.html'
+ reconciliation_script=(ROOT/'admin-web/wallet-reconciliation.js').read_bytes()
+ reconciliation_version=hashlib.sha256(reconciliation_script).hexdigest()[:12]
+ reconciliation_panel=(ROOT/'admin-web/wallet-reconciliation.html').read_text()
+ wallet_html=wallet_page.read_text().replace('</main>',reconciliation_panel+'</main>',1)
+ wallet_html=wallet_html.replace('</head>',f'<script src="/wallet-reconciliation.js?v={reconciliation_version}" defer></script></head>',1)
+ write('pages/wallets.html',wallet_html)
+ write('wallet-reconciliation.js',reconciliation_script)
+ transfer_history=(ROOT/'admin-web/admin-wallet-transfer-history.js').read_bytes()
+ transfer_revision=hashlib.sha256(transfer_history).hexdigest()[:12]
+ transfer_panel=(ROOT/'admin-web/admin-wallet-transfer-history.html').read_text()
+ wallet_html=wallet_html.replace('</main>',transfer_panel+'</main>',1)
+ wallet_html=wallet_html.replace('</head>',f'<script src="/admin-wallet-transfer-history.js?v={transfer_revision}" defer></script></head>',1)
+ write('pages/wallets.html',wallet_html)
+ write('admin-wallet-transfer-history.js',transfer_history)
  driver_page=(output/'pages/drivers.html').read_text()
  for name in ('driver-quality-review.js','driver-performance-review.js','drivers.js'):
   content=(ROOT/'admin-web'/name).read_bytes()
@@ -215,6 +297,18 @@ def build(output,vendors,*,support_socket_url=None):
  for name,data in {**order_return_assets(),**cash_review_assets()}.items():write(name,data)
  write('platform-shell.js',(ROOT/'admin-web/platform-shell.js').read_bytes())
  pages=PLATFORM_PAGES
+ if staff_management:
+  for name,data in staff_management_assets().items():write(name,data)
+  pages=(*pages,'pages/staff.html')
+ if audit_enabled:
+  for name,data in financial_audit_assets().items():write(name,data)
+  pages=(*pages,'pages/audit-trail.html')
+ if company_accounts:
+  for name,data in company_accounts_assets().items():write(name,data)
+  pages=(*pages,'pages/financial-management.html')
+ if driver_cash_payout:
+  for name,data in driver_cash_payout_assets().items():write(name,data)
+  pages=(*pages,'pages/driver-cash-payouts.html')
  if support_socket_url:
   if not re.fullmatch(r'wss://[a-z0-9]{10}[.]execute-api[.]us-east-1[.]amazonaws[.]com/production',support_socket_url):
    raise ValueError('Expected the deployed production support WebSocket URL')
@@ -242,7 +336,7 @@ def build(output,vendors,*,support_socket_url=None):
  revision=platform_shell_revision()
  for name in pages:
   content=(output/name).read_text().replace('target="_blank"','')
-  write(name,render_platform_page(content,name,revision,support_enabled=bool(support_socket_url)))
+  write(name,render_platform_page(content,name,revision,support_enabled=bool(support_socket_url),staff_management=staff_management,audit_enabled=audit_enabled,company_accounts=company_accounts,driver_cash_payout=driver_cash_payout))
  region_vendors=json.loads((ROOT/'admin-web/region-vendor-sources.json').read_text())
  for item in region_vendors:
   data=(vendors/item['file']).read_bytes()

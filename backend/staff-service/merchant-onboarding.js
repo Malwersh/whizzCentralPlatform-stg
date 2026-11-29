@@ -8,6 +8,7 @@ const fail=(code,status=400)=>Object.assign(Error(code),{status});
 async function route(ctx,actor,method,path,input={}){
  const platform=ctx.reviewTables?.platform||TABLE,businesses=ctx.reviewTables?.businesses||BUSINESSES;
  const lifecycle=ctx.reviewTables?.lifecycle||'staging-AccountDeletion';
+ const wallets=ctx.reviewTables ? ctx.reviewTables.wallets : 'staging-Wallets';
  const get=async(table,key)=>(await ctx.db.send(new GetCommand({TableName:table,Key:key,ConsistentRead:true}))).Item;
  const requirePermission=p=>{if(!allowed(actor,p))throw fail('PERMISSION_REQUIRED',403);};
  const write=async items=>{try{await ctx.db.send(new TransactWriteCommand({TransactItems:items}));}catch(e){if(e.name==='TransactionCanceledException')throw fail('VERSION_OR_STATE_CONFLICT',409);throw e;}};
@@ -69,7 +70,13 @@ async function route(ctx,actor,method,path,input={}){
   const typeLabel=typePolicy?.values?.types?.find(t=>t.id===draft.businessTypeId);
   const businessId=ctx.newBusinessId?ctx.newBusinessId():'business_'+randomUUID();next.businessId=businessId;
   business={businessId,branchId:businessId,organizationId:draft.organizationId,brandId:draft.brandId,businessName:draft.name,name:draft.name,description:draft.description||'',...(typeLabel?{businessTypeLabelAr:typeLabel.labelAr,businessTypeLabelEn:typeLabel.labelEn}:{}),businessTypeId:draft.businessTypeId,businessType:draft.businessTypeId==='MARKET'?'grocery':draft.model==='FOOD'?'restaurant':'store',businessModel:draft.model,ownerId:draft.subjectId,cognitoUserId:draft.subjectId,ownerName:profile.name,phoneNumber:draft.contactPhone,...(profile.email?{email:profile.email}:{}),address:{fullAddress:draft.address,latitude:draft.latitude,longitude:draft.longitude,country:draft.regionNames?.[0]||'',city:draft.regionNames?.[1]||'',district:draft.regionNames?.[2]||'',region:draft.regionNames?.[3]||''},regionId:draft.regionId,regionPath:draft.regionPath,openingHours:draft.openingHours,status:'approved',reviewStatus:'APPROVED',isActive:false,operatingStatus:'OFFLINE',onboardingDraftId:draft.draftId,onboardingSchemaVersion:2,onboardingComplete:false,onboardingConfigVersion:draft.configVersion,registrationCertificateAssetId:draft.registrationCertificateAssetId||null,businessPhotoAssetId:draft.businessPhotoAssetId||null,createdAt:now,updatedAt:now,version:1};
-  tx.push({Put:{TableName:businesses,Item:business,ConditionExpression:'attribute_not_exists(businessId)'}});
+  if(!wallets)throw fail('WALLET_PROVISIONING_UNAVAILABLE',503);
+  tx.push(
+   {Put:{TableName:businesses,Item:business,ConditionExpression:'attribute_not_exists(businessId)'}},
+   {Put:{TableName:wallets,Item:{walletId:'WALLET#MERCHANT#'+businessId,sk:'META',ownerId:businessId,
+    ownerType:'MERCHANT',currency:'IQD',status:'ACTIVE',availableBalance:0,lockedBalance:0,
+    minRequiredBalance:0,version:1,createdAt:now,updatedAt:now},ConditionExpression:'attribute_not_exists(walletId)'}},
+  );
   for(const [kind,id] of [['ORGANIZATION',draft.organizationId],['BRAND',draft.brandId]]){
    const key={pk:draft.pk,sk:kind+'#'+id};
    const existing=await get(platform,key);

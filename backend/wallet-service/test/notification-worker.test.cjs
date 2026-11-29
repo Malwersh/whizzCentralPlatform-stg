@@ -142,3 +142,32 @@ test('production return pushes are sent only to a current driver registration', 
   if(sends.length) assert.equal(sends[0].data.action,'open_notifications');
  }
 });
+
+test('production cash payout pushes are sent only to a current driver registration', async () => {
+ const tables={outbox:'production-events',pushTokens:'production-tokens',drivers:'production-drivers',deletion:'production-deletion'};
+ const notice={...item(),eventId:'DRIVER_PAYOUT#DPO:'+'a'.repeat(48)+'#2',type:'wallet_cash_payout',
+  recipientApp:'driver',driverId:'subject1',payoutId:'DPO:'+'a'.repeat(48)};
+ const clock=()=>1700000000000;
+ for (const mode of ['valid','deleted','reassigned-token']) {
+  const sends=[];let status;
+  const client={async send(command) {
+   const {TableName,Key,ReturnValues,ExpressionAttributeValues}=command.input;
+   if(command.constructor.name==='UpdateCommand'){
+    assert.equal(TableName,tables.outbox);
+    if(ReturnValues) return {Attributes:notice};
+    if(ExpressionAttributeValues[':status']) status=ExpressionAttributeValues[':status'];
+    return {};
+   }
+   if(command.constructor.name==='QueryCommand') return {Items:[{token:'registered',app:'driver'},{token:'unrelated',app:'merchant'}]};
+   if(TableName===tables.drivers) return {Item:{driverId:'driver1',cognitoSub:'subject1',isDeleted:mode==='deleted'}};
+   if(TableName===tables.deletion) return {};
+   assert.equal(TableName,tables.pushTokens);
+   return {Item:{token:Key.token,app:'driver',subjectId:mode==='reassigned-token'?'new-subject':'subject1',ttl:1800000000}};
+  }};
+  const worker=createWorker(client,async()=>({send:async message=>sends.push(message)}),clock,{returnNoticeTables:tables});
+  await worker.processEvent(notice.eventId);
+  assert.equal(sends.length,mode==='valid'?1:0);
+  assert.equal(status,{valid:'SENT',deleted:'SUPPRESSED','reassigned-token':'PENDING'}[mode]);
+  if(sends.length) assert.equal(sends[0].data.action,'open_wallet');
+ }
+});

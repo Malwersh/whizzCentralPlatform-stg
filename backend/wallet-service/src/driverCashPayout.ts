@@ -1,3 +1,4 @@
+import {driverCashPayoutTables} from './walletBindings';
 import {payoutAudit,payoutWalletAudit} from './driverPayoutAudit';
 import {readWalletLimits,walletLimitsGuard} from './walletOperatingLimits';
 import {DynamoDBDocumentClient,QueryCommand,TransactWriteCommand} from '@aws-sdk/lib-dynamodb';
@@ -10,13 +11,12 @@ import {ledgerEffect} from './ledgerEffects';
 import {DRIVER_PAYOUT_POLICY,payoutFail as fail,readDriverPayoutEligibility,validDriverPayoutWallet} from './driverPayoutEligibility';
 type Row=Record<string,any>;
 export type DriverPayoutAuthority={actorId:string;driver:boolean;driverName:string;guards:Row[];auditIdentity?:Row};
-const P='staging-MerchantPlatform',W='staging-Wallets',L='staging-LedgerEntries';
 const uuid=(v:any)=>typeof v==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v);
 const key=(driverId:string,sk:string)=>({pk:'DRIVER_PAYOUT#'+driverId,sk});
 const seal=(v:Row)=>({...v,digest:quoteHash(v)});
-function put(row:Row,prior?:Row){if(!prior)return {Put:{TableName:P,Item:row,ConditionExpression:'attribute_not_exists(pk)'}};const {Key,...q}=exactCheck(P,{pk:row.pk,sk:row.sk},prior).ConditionCheck;return {Put:{...q,Item:row}};}
 function fields(check:Row,value:Row){const names:Row={},values:Row={};const set=Object.entries(value).map(([k,v],i)=>{names['#u'+i]=k;values[':u'+i]=v;return '#u'+i+'=:u'+i;}).join(',');return updateChecked(check,'SET '+set,names,values);}
 export async function verifyDriverCashPaid(db:Pick<DynamoDBDocumentClient,'send'>,row:Row){
+ const {platform:P,ledger:L}=driverCashPayoutTables();
  if(row.kind!=='DRIVER_CASH_PAYOUT'||row.beneficiaryType!=='DRIVER'||row.status!=='PAID'||row.method!=='CASH'||!row.cashLedgerJournalId)return fail('DRIVER_PAYOUT_PAID_PROOF_INVALID');
  const n=toWholeIqdExact(readMoney(row.amount)),j=await strongGet(db,P,{pk:'DRIVER_PAYOUT_PAID#'+row.payoutId,sk:'META'});
  if(!j)return fail('DRIVER_PAYOUT_PAID_PROOF_INVALID');const {digest,...body}=j;
@@ -36,6 +36,8 @@ export function createDriverCashPayout(options:{db:Pick<DynamoDBDocumentClient,'
  authorize:(driverId:string,role:'READ'|'DRIVER'|'STAFF'|'APPROVE',amount:number)=>Promise<DriverPayoutAuthority>;
  eligibility?:(driverId:string)=>Promise<any>;notificationsTable?:string}){
  const {db}=options,now=options.now??Date.now;
+ const {platform:P,wallets:W,ledger:L,audit,idempotency}=driverCashPayoutTables();
+ function put(row:Row,prior?:Row){if(!prior)return {Put:{TableName:P,Item:row,ConditionExpression:'attribute_not_exists(pk)'}};const {Key,...q}=exactCheck(P,{pk:row.pk,sk:row.sk},prior).ConditionCheck;return {Put:{...q,Item:row}};}
  const get=(k:Row)=>strongGet(db,P,k);
  async function write(driverId:string,role:any,amount:number,a:DriverPayoutAuthority,ops:Row[]){
   const latest=await options.authorize(driverId,role,amount);if(!equal(a,latest))return fail('DRIVER_PAYOUT_AUTHORIZATION_CHANGED');
@@ -58,12 +60,12 @@ export function createDriverCashPayout(options:{db:Pick<DynamoDBDocumentClient,'
   if(old){if(old.requestDigest!==digest||old.requestedBy!==a.actorId)return fail('DRIVER_PAYOUT_IDEMPOTENCY_CONFLICT');return {success:true,payout:driverPayoutView(old),replayed:true};}
   const eligibility=await(options.eligibility?options.eligibility(v.driverId):readDriverPayoutEligibility(db,v.driverId));
   if(eligibility.budget.policyVersion!==DRIVER_PAYOUT_POLICY||eligibility.budget.eligibleIqd<v.amountIqd)return fail('DRIVER_PAYOUT_NOT_ELIGIBLE');
-  const limits=await readWalletLimits(db);if(v.amountIqd>limits.driverPayoutMaximumIqd)return fail('DRIVER_PAYOUT_AMOUNT_LIMIT');
+  const limits=await readWalletLimits(db,idempotency);if(v.amountIqd>limits.driverPayoutMaximumIqd)return fail('DRIVER_PAYOUT_AMOUNT_LIMIT');
   const {sources,...sourceSummary}=eligibility.budget;
   const at=new Date(now()).toISOString(),row={...k,kind:'DRIVER_CASH_PAYOUT',schemaVersion:1,beneficiaryType:'DRIVER',driverId:v.driverId,payoutId:id,recipientName:a.driverName,amount:fromWholeIqd(v.amountIqd),method:'CASH',status:'UNDER_REVIEW',version:1,requestedBy:a.actorId,reservationRequestId:v.requestId,requestDigest:digest,policyVersion:DRIVER_PAYOUT_POLICY,walletLimitsVersion:limits.version,sourceEvidence:{...sourceSummary,sourceCount:sources.length},createdAt:at,updatedAt:at};
   const w=validDriverPayoutWallet(eligibility.wallet,v.driverId);if(w.driverPayoutActiveId!=null)return fail('DRIVER_PAYOUT_ACTIVE_REQUEST');if(w.availableBalance<v.amountIqd)return fail('DRIVER_PAYOUT_NOT_ELIGIBLE');
   const directory={pk:'DRIVER_PAYOUT_DIRECTORY#GLOBAL',sk:'REQUEST#'+at+'#'+id,kind:'DRIVER_PAYOUT_DIRECTORY',driverId:v.driverId,payoutId:id,recipientName:a.driverName,amount:row.amount,status:row.status,version:1,createdAt:at,updatedAt:at};
-  const ops=[walletLimitsGuard(limits),put(directory),fields(eligibility.walletGuard,{availableBalance:w.availableBalance-v.amountIqd,lockedBalance:w.lockedBalance+v.amountIqd,driverPayoutReservedIqd:(w.driverPayoutReservedIqd??0)+v.amountIqd,driverPayoutActiveId:id,version:w.version+1,updatedAt:at}),...ledger(w,row,-v.amountIqd,v.amountIqd,'DRIVER_PAYOUT_RESERVED',v.requestId,at),put(row),{Put:{TableName:'staging-AuditLog',Item:{datePartition:'date#'+at.slice(0,10).replace(/-/g,''),sk:at+'#'+v.requestId,logId:v.requestId,action:'DRIVER_PAYOUT_REQUEST',driverId:v.driverId,payoutId:id,...payoutAudit(a,null,row,{before:payoutWalletAudit(w),after:payoutWalletAudit({...w,availableBalance:w.availableBalance-v.amountIqd,lockedBalance:w.lockedBalance+v.amountIqd,driverPayoutReservedIqd:(w.driverPayoutReservedIqd??0)+v.amountIqd,driverPayoutActiveId:id,version:w.version+1})},ledger(w,row,-v.amountIqd,v.amountIqd,'DRIVER_PAYOUT_RESERVED',v.requestId,at),v.requestId),amountIqd:v.amountIqd,createdAt:at},ConditionExpression:'attribute_not_exists(sk)'}}];
+  const ops=[walletLimitsGuard(limits,idempotency),put(directory),fields(eligibility.walletGuard,{availableBalance:w.availableBalance-v.amountIqd,lockedBalance:w.lockedBalance+v.amountIqd,driverPayoutReservedIqd:(w.driverPayoutReservedIqd??0)+v.amountIqd,driverPayoutActiveId:id,version:w.version+1,updatedAt:at}),...ledger(w,row,-v.amountIqd,v.amountIqd,'DRIVER_PAYOUT_RESERVED',v.requestId,at),put(row),{Put:{TableName:audit,Item:{datePartition:'date#'+at.slice(0,10).replace(/-/g,''),sk:at+'#'+v.requestId,logId:v.requestId,action:'DRIVER_PAYOUT_REQUEST',driverId:v.driverId,payoutId:id,...payoutAudit(a,null,row,{before:payoutWalletAudit(w),after:payoutWalletAudit({...w,availableBalance:w.availableBalance-v.amountIqd,lockedBalance:w.lockedBalance+v.amountIqd,driverPayoutReservedIqd:(w.driverPayoutReservedIqd??0)+v.amountIqd,driverPayoutActiveId:id,version:w.version+1})},ledger(w,row,-v.amountIqd,v.amountIqd,'DRIVER_PAYOUT_RESERVED',v.requestId,at),v.requestId),amountIqd:v.amountIqd,createdAt:at},ConditionExpression:'attribute_not_exists(sk)'}}];
   try{await write(v.driverId,'DRIVER',v.amountIqd,a,ops);}catch(e){const saved=await get(k);if(saved?.requestDigest===digest&&saved.requestedBy===a.actorId)return {success:true,payout:driverPayoutView(saved),replayed:true};throw e;}
   return {success:true,payout:driverPayoutView(row)};
  }
@@ -123,9 +125,9 @@ export function createDriverCashPayout(options:{db:Pick<DynamoDBDocumentClient,'
   if(options.notificationsTable){
    const title=next.status==='AWAITING_RECEIPT'?'تأكيد استلام صرف المحفظة':next.status==='PAID'?'اكتمل صرف المحفظة':'تحديث طلب صرف المحفظة';
    const body=next.status==='AWAITING_RECEIPT'?'سُجّل تسليم النقد من الصندوق. افتح صرف رصيد المحفظة وأكد ما استلمته فعليًا.':next.status==='PAID'?'اكتملت مطابقة سند الصرف وتأكيد استلامك.':'افتح المحفظة لمتابعة حالة طلب الصرف.';
-   ops.push({Put:{TableName:options.notificationsTable,Item:{eventId:'DRIVER_PAYOUT#'+row.payoutId+'#'+next.version,driverId:v.driverId,payoutId:row.payoutId,type:'wallet_cash_payout',title,body,createdAt:at,deliveryStatus:'PENDING',nextAttemptAt:0,attempts:0},ConditionExpression:'attribute_not_exists(eventId)'}});
+   ops.push({Put:{TableName:options.notificationsTable,Item:{eventId:'DRIVER_PAYOUT#'+row.payoutId+'#'+next.version,driverId:v.driverId,payoutId:row.payoutId,type:'wallet_cash_payout',recipientApp:'driver',title,body,createdAt:at,deliveryStatus:'PENDING',nextAttemptAt:0,attempts:0},ConditionExpression:'attribute_not_exists(eventId)'}});
   }
-  ops.push(put(next,row),put({...ek,kind:'DRIVER_PAYOUT_EVENT',actorId:a.actorId,action:v.action,from:row.status,to:next.status,at,requestDigest:digest}),{Put:{TableName:'staging-AuditLog',Item:{datePartition:'date#'+at.slice(0,10).replace(/-/g,''),sk:at+'#'+v.requestId,logId:v.requestId,action:'DRIVER_PAYOUT_'+v.action,driverId:v.driverId,payoutId:row.payoutId,...payoutAudit(a,row,next,walletAudit,ops,v.requestId,v.reason),amountIqd:n,createdAt:at},ConditionExpression:'attribute_not_exists(sk)'}});
+  ops.push(put(next,row),put({...ek,kind:'DRIVER_PAYOUT_EVENT',actorId:a.actorId,action:v.action,from:row.status,to:next.status,at,requestDigest:digest}),{Put:{TableName:audit,Item:{datePartition:'date#'+at.slice(0,10).replace(/-/g,''),sk:at+'#'+v.requestId,logId:v.requestId,action:'DRIVER_PAYOUT_'+v.action,driverId:v.driverId,payoutId:row.payoutId,...payoutAudit(a,row,next,walletAudit,ops,v.requestId,v.reason),amountIqd:n,createdAt:at},ConditionExpression:'attribute_not_exists(sk)'}});
   try{await write(v.driverId,rule.role,n,a,ops);}catch(e){const saved=await get(ek);if(saved?.actorId===a.actorId&&saved.requestDigest===digest)return {success:true,payout:driverPayoutView((await get(k))!),replayed:true};throw e;}
   return {success:true,payout:driverPayoutView(next)};
  }
@@ -149,7 +151,7 @@ export function createDriverCashPayout(options:{db:Pick<DynamoDBDocumentClient,'
    const out=await db.send(new QueryCommand({TableName:P,KeyConditionExpression:'pk=:p AND begins_with(sk,:s)',ExpressionAttributeValues:{':p':key(v.driverId,'').pk,':s':'PAYOUT#'},ConsistentRead:true,Limit:25,...(cursor?{ExclusiveStartKey:cursor}:{})}));
    for(const r of (out.Items||[]))if(r.status==='PAID')await verifyDriverCashPaid(db,r);
    if(!equal(a,await options.authorize(v.driverId,'READ',0)))return fail('DRIVER_PAYOUT_AUTHORIZATION_CHANGED');
-   const limits=await readWalletLimits(db);return {success:true,limits:{maximumPerRequestIqd:limits.driverPayoutMaximumIqd,version:limits.version},eligibility,items:[...(active&&!(out.Items||[]).some(r=>r.payoutId===active!.payoutId)?[active]:[]),...(out.Items||[])].map(driverPayoutView),nextCursor:out.LastEvaluatedKey?Buffer.from(JSON.stringify(out.LastEvaluatedKey)).toString('base64url'):null};
+   const limits=await readWalletLimits(db,idempotency);return {success:true,limits:{maximumPerRequestIqd:limits.driverPayoutMaximumIqd,version:limits.version},eligibility,items:[...(active&&!(out.Items||[]).some(r=>r.payoutId===active!.payoutId)?[active]:[]),...(out.Items||[])].map(driverPayoutView),nextCursor:out.LastEvaluatedKey?Buffer.from(JSON.stringify(out.LastEvaluatedKey)).toString('base64url'):null};
   }
   return act(v);
  }};

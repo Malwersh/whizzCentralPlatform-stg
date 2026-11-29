@@ -12,7 +12,8 @@ exports.handler=async event=>{
   const {createRequestService}=require('./request-service.cjs');
   const db=sdk.DynamoDBDocumentClient.from(new DynamoDBClient({}));
   const regions=createRegions({db,sdk,resolveCoverage:createRegionResolver({db,sdk,tables:TABLES})});
-  const authenticate=createAuthenticator({cognito:new CognitoIdentityProviderClient({}),AdminGetUserCommand});
+  const authenticate=createAuthenticator({cognito:new CognitoIdentityProviderClient({}),AdminGetUserCommand,
+    onDenied:reason=>console.info(JSON.stringify({event:"merchant_branch_auth_denied",reason}))});
   return reply(200,await createRequestService({db,sdk,regions,authenticate})(event));
  }catch(e){const status=Number.isInteger(e.status)?e.status:503;return reply(status,{code:e.code|| (status<500?e.message:'BRANCH_REQUEST_UNAVAILABLE'),message:status===401?'يرجى تسجيل الدخول':status===409?'تغيّرت بيانات التسجيل؛ حدّث الصفحة وأعد المحاولة':'تعذر إكمال تسجيل الفرع؛ حاول مجددًا'});}
 };

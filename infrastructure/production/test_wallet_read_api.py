@@ -1,6 +1,6 @@
 import json
 import unittest
-from prepare_wallet_read_api import build, DEPLOYMENT, ROUTES
+from prepare_wallet_read_api import build, DEPLOYMENT, ROUTES, TRANSFER_POLICY_WRITES, TRANSFER_POLICY_DEPLOYMENT, DRIVER_FUNDING, DRIVER_FUNDING_DEPLOYMENT
 
 class WalletReadApiTest(unittest.TestCase):
     def test_approved_authenticated_routes(self):
@@ -32,6 +32,36 @@ class WalletReadApiTest(unittest.TestCase):
             self.assertRegex(logical_id, r'^[A-Za-z][A-Za-z0-9]+$')
         self.assertEqual(r['Stage']['Properties']['DeploymentId'], {'Ref': DEPLOYMENT})
         self.assertNotIn('/wallet/funding/admin/transfers', ROUTES.values())
+    def test_opt_in_transfer_policy_keeps_reads_and_exact_protected_writes(self):
+        current = build(include_driver_reads=True)['Resources']
+        candidate = build(include_driver_reads=True, include_transfer_policy_writes=True)['Resources']
+        self.assertFalse(current.keys() - candidate.keys())
+        self.assertEqual({key for key in current if current[key] != candidate[key]},
+                         {'TransferSettingsOptions', 'Stage'})
+        for name, path in TRANSFER_POLICY_WRITES.items():
+            method = candidate[name]['Properties']
+            self.assertEqual((method['HttpMethod'], method['AuthorizationType']), ('POST', 'CUSTOM'))
+            self.assertTrue(candidate[name+'Permission']['Properties']['SourceArn']['Fn::Sub'].endswith('/production/POST'+path))
+            self.assertIn(name+'Permission', candidate[TRANSFER_POLICY_DEPLOYMENT]['DependsOn'])
+        options = candidate['TransferSettingsOptions']['Properties']['Integration']['IntegrationResponses'][0]
+        self.assertEqual(options['ResponseParameters']['method.response.header.Access-Control-Allow-Methods'],
+                         "'GET,POST,OPTIONS'")
+
+    def test_driver_funding_is_opt_in_and_keeps_exact_invocation_permissions(self):
+        current = build(True, True)['Resources']
+        candidate = build(True, True, True)['Resources']
+        self.assertFalse(current.keys() - candidate.keys())
+        self.assertEqual(candidate['Stage']['Properties']['DeploymentId'],
+                         {'Ref': DRIVER_FUNDING_DEPLOYMENT})
+        for name, (method, path) in DRIVER_FUNDING.items():
+            self.assertNotIn(name, current)
+            route = candidate[name]['Properties']
+            self.assertEqual((route['HttpMethod'], route['AuthorizationType']),
+                             (method, 'CUSTOM'))
+            permission = candidate[name+'Permission']['Properties']['SourceArn']['Fn::Sub']
+            self.assertTrue(permission.endswith('/production/'+method+path))
+            self.assertIn(name+'Permission', candidate[DRIVER_FUNDING_DEPLOYMENT]['DependsOn'])
+
     def test_browser_receives_authentication_and_server_errors(self):
         r = build()['Resources']
         for name in ['GatewayClientError', 'GatewayServerError']:

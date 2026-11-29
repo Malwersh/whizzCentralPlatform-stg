@@ -43,6 +43,7 @@ def build():
             dynamodb('Favorites','DeleteItem',('fav_*',)),
             dynamodb('Merchants','GetItem'),
             dynamodb('Customers','GetItem'),
+            dynamodb('Customers','UpdateItem'),
             dynamodb('Customers','ConditionCheckItem'),
             dynamodb('AccountDeletion','GetItem',lifecycle),
             dynamodb('AccountDeletion','ConditionCheckItem',lifecycle),

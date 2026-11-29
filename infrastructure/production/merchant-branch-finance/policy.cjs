@@ -13,7 +13,8 @@ const orderCapabilities = ['orders.read', 'orders.accept', 'orders.reject', 'ord
 const catalogAndHours = ['menu.read', 'menu.create', 'menu.edit', 'menu.delete',
   'menu.price.write', 'menu.availability.write', 'hours.read', 'hours.write'];
 const discountCapabilities = ['discounts.read', 'discounts.create', 'discounts.edit', 'discounts.activate', 'discounts.delete'];
-const capabilities = new Set([...financeCapabilities, ...orderCapabilities, ...catalogAndHours, ...discountCapabilities]);
+const capabilities = new Set([...financeCapabilities, ...orderCapabilities, ...catalogAndHours, ...discountCapabilities,
+  'wallet.export', 'reports.sales.read', 'reports.export', 'finance.transfer']);
 
 function initialPolicy(staging) {
   validatePolicy(staging, REGISTRY);

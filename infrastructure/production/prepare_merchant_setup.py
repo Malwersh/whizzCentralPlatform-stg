@@ -42,7 +42,8 @@ def build():
     grant(['PutItem'], ['MerchantPlatform'], ['BRANCH#*'], transaction=True)
     grant(['GetItem'], ['AccountDeletion'], ['ACCOUNT_LIFECYCLE#MERCHANT#*','BUSINESS_LIFECYCLE#MERCHANT#*'])
     grant(['ConditionCheckItem'], ['AccountDeletion'], ['ACCOUNT_LIFECYCLE#MERCHANT#*','BUSINESS_LIFECYCLE#MERCHANT#*'], transaction=True)
-    grant(['GetItem'], ['PlatformStaff'], ['HOME_DISCOVERY'])
+    grant(['GetItem'], ['PlatformStaff'], ['HOME_DISCOVERY', 'OPERATIONAL_SETTINGS#ORDER_RECEPTION'])
+    grant(['PutItem'], ['WalletLifecycle'], ['MERCHANT_RESUME#*'], transaction=True)
     grant(['ConditionCheckItem'], ['PlatformStaff'], ['HOME_DISCOVERY'], transaction=True)
     grant(['GetItem'], ['Merchants', 'Products', 'MenuCategories', 'WorkingHours', 'Regions', 'RegionsDerived', 'RegionIndex'])
     grant(['Query'], ['RegionIndex/index/h3-index'])
@@ -53,7 +54,7 @@ def build():
     function = resources['Function']['Properties']
     function.update(FunctionName='wizz-production-merchant-setup', Timeout=27)
     function['Environment']['Variables'] = {
-        'ENVIRONMENT': 'production', 'PLATFORM_ENVIRONMENT': 'production',
+        'ENVIRONMENT': 'production', 'PLATFORM_ENVIRONMENT': 'production', 'MERCHANT_RESPONSE_MODE': 'REQUIRED',
         'MERCHANT_PLATFORM_TABLE': 'wizz-production-MerchantPlatform',
         'PRODUCTS_TABLE': 'wizz-production-Products', 'CATEGORIES_TABLE': 'wizz-production-MenuCategories',
         'BUSINESSES_TABLE': 'wizz-production-Merchants', 'DISCOVERY_TABLE': 'wizz-production-PlatformStaff',

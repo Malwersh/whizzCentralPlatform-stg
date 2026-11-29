@@ -23,7 +23,11 @@ export function createMerchantPayoutApi(options:{db:Pick<DynamoDBDocumentClient,
   const a=await (branchId==='COMPANY_CASHBOOK'?companyAuthority!:staffAuthority!)(branchId,action==='READ'?'READ':'CREATE');
   if(action==='APPROVE'){
    const e=await strongGet(db,policy,{pk:'EMPLOYEE#'+a.actorId,sk:'PROFILE'});
-   if(!e||!allowed(e,'finance.approve')||!Number.isSafeInteger(e.approvalLimit)||e.approvalLimit<amount)return fail('PAYOUT_APPROVAL_LIMIT_OR_PERMISSION_REQUIRED');
+   const cashboxLimit=Number(process.env.BOOTSTRAP_COMPANY_CASHBOX_APPROVAL_LIMIT_IQD||0);
+   const bootstrapCashboxApproval=branchId==='COMPANY_CASHBOOK'&&e?.roles?.includes('bootstrap_admin')&&
+    Number.isSafeInteger(cashboxLimit)&&cashboxLimit>0&&amount<=cashboxLimit;
+   if(!e||!allowed(e,'finance.approve')||!Number.isSafeInteger(e.approvalLimit)||
+    (e.approvalLimit<amount&&!bootstrapCashboxApproval))return fail('PAYOUT_APPROVAL_LIMIT_OR_PERMISSION_REQUIRED');
    if(!equal(a,await (branchId==='COMPANY_CASHBOOK'?companyAuthority!:staffAuthority!)(branchId,'CREATE')))return fail('PAYOUT_AUTHORIZATION_CHANGED');
   }
   return {actorId:a.actorId,owner:false,guards:a.guards};

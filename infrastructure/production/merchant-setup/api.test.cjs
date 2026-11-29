@@ -4,12 +4,14 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const test = require('node:test');
 
+process.env.MERCHANT_RESPONSE_MODE = 'REQUIRED';
 process.env.DISCOVERY_TABLE = 'wizz-production-PlatformStaff';
 const { createApi, tables, path } = require('./api.cjs');
 
 const branch = 'business_test';
 const version = '2026-11-24T10:00:00.000Z';
 const storageKeys = {
+  'wizz-production-WalletLifecycle': ['operationId'],
   [tables.platform]: ['pk', 'sk'], [tables.deletion]: ['pk', 'sk'], [tables.staff]: ['pk', 'sk'],
   [tables.products]: ['productId'], [tables.categories]: ['categoryId'],
   [tables.businesses]: ['businessId'], [tables.hours]: ['businessId', 'weekday'],
@@ -28,9 +30,9 @@ function fixture() {
         if (Put) put(Put.TableName, Put.Item);
         if (Update) {
           const previous = records.get(key(Update.TableName, Update.Key));
-          const data = Object.fromEntries(Update.UpdateExpression.slice(4).split(',').map(pair => {
+          const data = Object.fromEntries(Update.UpdateExpression.slice(4).split(' REMOVE ')[0].split(',').map(pair => {
             const [k, v] = pair.trim().split('=');
-            return [k, Update.ExpressionAttributeValues[v]];
+            return [Update.ExpressionAttributeNames?.[k] ?? k, Update.ExpressionAttributeValues[v]];
           }));
           put(Update.TableName, { ...previous, ...data });
         }
@@ -118,4 +120,64 @@ test('branch readiness avoids legacy draft rows when the shared catalog owns pro
   assert.deepEqual(result.data.status.missing, ['HOURS', 'PUBLISHED_MENU']);
   assert.equal(result.data.products, undefined);
   assert.equal((await f.call(null, 'other', { view: 'readiness' })).status, 404);
+});
+
+test('production owner reads and changes reception with revision and lifecycle fences', async () => {
+  const f = fixture();
+  const load = () => f.call(null, 'owner', { view: 'order-reception' });
+  const update = (action, version, data) => f.call({ action, version, requestId: randomUUID(), data });
+  const before = await load();
+  assert.equal(before.status, 200);
+  assert.equal(before.data.enabled, true);
+  assert.equal((await update('set_online', before.data.revision, { online: true })).status, 409);
+  const saved = await update('set_order_reception', before.data.revision,
+    { settings: { autoAccept: true, defaultPreparationMinutes: 30, minimumOrderAmountIqd: 5000 } });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.settings.autoAccept, true);
+  assert.equal(saved.data.minimumOrderAmountIqd, 5000);
+  assert.equal((await update('set_order_reception', before.data.revision,
+    { settings: { autoAccept: false, defaultPreparationMinutes: 20 } })).status, 409);
+  const branchRow = [...f.records.values()].find(r => r.ownerId === 'owner' && r.status === 'approved');
+  f.put(tables.businesses, { ...branchRow, isActive: true, onboardingComplete: true, acceptingOrders: true });
+  const active = await load();
+  const paused = await update('pause_orders', active.data.revision, { minutes: 15 });
+  assert.equal(paused.status, 200);
+  assert.equal(paused.data.acceptingOrders, false);
+  assert.ok(f.tx.at(-1).some(op => op.Put?.TableName === 'wizz-production-WalletLifecycle' &&
+    op.Put.Item.kind === 'MERCHANT_RESUME'));
+  assert.equal((await f.call(null, 'someone-else', { view: 'order-reception' })).status, 404);
+});
+
+test('owner edits only description and website using the displayed branch revision', async () => {
+  const f = fixture();
+  const input = { action: 'profile', version, requestId: randomUUID(),
+    data: { description: 'مخبوزات طازجة', website: 'https://example.test' } };
+  const saved = await f.call(input);
+  assert.equal(saved.status, 200);
+  const update = f.tx[0].find(op => op.Update)?.Update;
+  assert.equal(update.ExpressionAttributeValues[':description'], 'مخبوزات طازجة');
+  assert.match(update.ConditionExpression, /orderIntakeTransferExpiresAt/);
+  assert.deepEqual(await f.call(input), saved);
+  assert.equal((await f.call({ ...input, requestId: randomUUID() })).data.code, 'VERSION_OR_STATE_CONFLICT');
+  assert.equal((await f.call({ ...input, requestId: randomUUID(), data: { ...input.data, website: 'javascript:foo' } })).data.code, 'INVALID_BRANCH_WEBSITE');
+  assert.equal((await f.call({ ...input, requestId: randomUUID(), data: { ...input.data, phoneNumber: '123' } })).data.code, 'INVALID_BRANCH_PROFILE');
+  assert.equal((await f.call(input, 'someone-else')).status, 404);
+});
+
+test('owner saves an uploaded branch photo without overwriting other profile fields', async () => {
+  const f = fixture();
+  const origin = 'https://kpieztr34c.execute-api.us-east-1.amazonaws.com/production/media/merchants/';
+  const file = '/product-images/12345678-1234-4234-8234-123456789abc.png';
+  const input = photo => ({ action: 'profile', version, requestId: randomUUID(),
+    data: { businessPhotoUrl: photo } });
+  assert.equal((await f.call(input(origin + 'another' + file))).data.code, 'INVALID_BRANCH_PHOTO');
+  const photo = origin + branch + file;
+  const request = input(photo);
+  assert.equal((await f.call(request, 'someone-else')).status, 404);
+  const saved = await f.call(request);
+  assert.equal(saved.status, 200);
+  const update = f.tx[0].find(op => op.Update).Update;
+  assert.equal(update.UpdateExpression, 'SET businessPhotoUrl=:photo, updatedAt=:at');
+  assert.equal(update.ExpressionAttributeValues[':photo'], photo);
+  assert.deepEqual(await f.call(request), saved);
 });

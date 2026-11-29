@@ -1,5 +1,6 @@
 'use strict';
 // Authenticated personal onboarding only. Branches, staff permissions and wallets are separate.
+const {randomUUID}=require('node:crypto');
 const legal=require('../../../backend/shared/customer-legal-contract-344');
 const TABLE='wizz-production-MerchantPlatform',LIFECYCLE='wizz-production-AccountDeletion';
 const SETTINGS='wizz-production-PlatformStaff';
@@ -27,6 +28,29 @@ function createService({db,GetCommand,TransactWriteCommand,authenticate,now=()=>
   if(event.httpMethod==='GET')return {profile:current||null};
   if(event.httpMethod!=='POST')fail('METHOD_NOT_ALLOWED',405);
   let input;try{input=JSON.parse(event.body||'{}');}catch{fail('INVALID_JSON',400);}
+  if(input?.action==='update_details'){
+   if(Object.keys(input).some(k=>!['action','name','email','baseVersion'].includes(k)))fail('UNKNOWN_FIELD',400);
+   const name=typeof input.name==='string'?input.name.trim():'';
+   const email=typeof input.email==='string'?input.email.trim().toLowerCase():null;
+   if(!name||name.length>200)fail('PERSONAL_DETAILS_REQUIRED',400);
+   if(email===null||email.length>254||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))fail('INVALID_EMAIL',400);
+   if(!Number.isSafeInteger(current?.version)||input.baseVersion!==current.version)fail('VERSION_OR_STATE_CONFLICT');
+   const at=now(),profile={...current,name,email,version:current.version+1,updatedAt:at};
+   try{
+    await db.send(new TransactWriteCommand({TransactItems:[
+     {ConditionCheck:{TableName:LIFECYCLE,Key:life,ConditionExpression:'attribute_not_exists(pk)'}},
+     {Put:{TableName:TABLE,Item:profile,ConditionExpression:'#v=:v AND subjectId=:sub',
+      ExpressionAttributeNames:{'#v':'version'},ExpressionAttributeValues:{':v':current.version,':sub':sub}}},
+     {Put:{TableName:TABLE,Item:{pk:key.pk,sk:'PROFILE_AUDIT#'+randomUUID(),action:'UPDATE_DETAILS',
+      subjectId:sub,fields:['name','email'],baseVersion:current.version,version:profile.version,createdAt:at},
+      ConditionExpression:'attribute_not_exists(pk)'}},
+    ]}));
+   }catch(e){
+    if(!['TransactionCanceledException','ConditionalCheckFailedException'].includes(e.name))throw e;
+    await closing();fail('VERSION_OR_STATE_CONFLICT');
+   }
+   return {profile};
+  }
   if(!input||Array.isArray(input)||typeof input!=='object'||Object.keys(input).some(k=>!['acknowledgementVersion','legalAccepted','legalAcceptance'].includes(k))||input.acknowledgementVersion!==ACK_VERSION)fail('ACKNOWLEDGEMENT_REQUIRED',400);
   if(current)return {profile:current};
   if(input.legalAccepted!==true)fail('LEGAL_ACCEPTANCE_REQUIRED');

@@ -93,6 +93,7 @@ def build():
         allow('dynamodb:Query', table('MerchantPlatform'),
               scope(['BRANCH#*', 'MERCHANT_PAYOUT#*', 'MERCHANT_CORRECTIONS#*'])),
         allow([get, check], table('Wallets'), scope(['WALLET#MERCHANT#*'])),
+        allow(put, table('Wallets'), {**transaction, **scope(['WALLET#MERCHANT#business_*'])}),
         *[allow('dynamodb:Scan', table(name), attributes(fields)) for name, fields in {
             'Orders': 'PK SK storeId businessId restaurantId status orderStatus',
             'Holds': 'orderId sk walletId status',

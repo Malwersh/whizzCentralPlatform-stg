@@ -3,21 +3,35 @@ const {ScanCommand,GetCommand,QueryCommand,BatchGetCommand,TransactWriteCommand}
 const {randomUUID}=require('crypto');
 const E=require('./company-accounting'),{chart,expenseAccounts}=require('./company-chart');
 const PATH='/staff/company-accounts';
-const fields=['pk','sk','kind','status','state','lines','accountingLines','createdAt','paidAt','at','postedAt','operationId','journalId','orderId','branchId','payoutId','decisionId','reference','externalReference','voucherNumber','documentNumber','documentId','reason','allocation','outcome','receipt','captureIqd','code','balanceIqd','pendingCountId','updatedAt','walletId','ownerType','availableBalance','lockedBalance','amount','amountIqd','returnFinancialVersion','returnRemainingAmount','refunds','requestedBy','version','requestDigest','accountId','name','accountType','reversedDocumentId','postingDigest','journalDigest','amountMinor','counterparty','type','category','cashRounding','ownerId','actorId','correctionId','direction','originalPayoutId','originalBatchId','sourceDigest','digest','schemaVersion','debitIqd','creditIqd','baseAmount','correctionSettlement','settlementMode','debtIqd','creditIqd','creditPaidIqd','debtRecoveredIqd','creditReservedIqd','debtReservedIqd'];
+const fields=['pk','sk','kind','status','state','lines','accountingLines','createdAt','paidAt','at','postedAt','operationId','journalId','orderId','branchId','payoutId','decisionId','reference','externalReference','voucherNumber','documentNumber','documentId','reason','allocation','outcome','receipt','captureIqd','code','balanceIqd','pendingCountId','updatedAt','walletId','ownerType','availableBalance','lockedBalance','amount','amountIqd','returnFinancialVersion','returnRemainingAmount','refunds','requestedBy','version','requestDigest','accountId','name','accountType','reversedDocumentId','postingDigest','journalDigest','amountMinor','counterparty','type','category','cashRounding','ownerId','actorId','correctionId','direction','originalPayoutId','originalBatchId','sourceDigest','digest','schemaVersion','debitIqd','creditIqd','baseAmount','correctionSettlement','settlementMode','debtIqd','creditPaidIqd','debtRecoveredIqd','creditReservedIqd','debtReservedIqd'];
 const tables={platform:'staging-MerchantPlatform',holds:'staging-Holds',wallets:'staging-Wallets'};
+const productionTables=Object.freeze({
+ platform:'wizz-production-MerchantPlatform',holds:'wizz-production-Holds',
+ wallets:'wizz-production-Wallets',orders:'wizz-production-Orders',
+});
+function sourceTables(c){
+ const environment=c.environment||process.env.PLATFORM_ENVIRONMENT||'staging';
+ if(environment==='production'){
+  if(c.table!=='wizz-production-PlatformStaff')E.fail('COMPANY_PRODUCTION_BINDINGS_REQUIRED',503);
+  return productionTables;
+ }
+ if(environment!=='staging'||c.table?.startsWith('wizz-production-'))E.fail('COMPANY_ENVIRONMENT_INVALID',503);
+ return {...tables,orders:'WizzOrders'};
+}
 const id=v=>typeof v==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v);
 const text=(v,min=3,max=500)=>typeof v==='string'&&v.trim().length>=min&&v.length<=max;
 const get=async(c,key)=>(await c.db.send(new GetCommand({TableName:c.table,Key:key,ConsistentRead:true}))).Item;
 const put=(c,row,old)=>({Put:{TableName:c.table,Item:row,...(old?{ConditionExpression:'#v=:v AND #s=:s',ExpressionAttributeNames:{'#v':'version','#s':'status'},ExpressionAttributeValues:{':v':old.version,':s':old.status}}:{ConditionExpression:'attribute_not_exists(pk)'})}});
 function access(c,a,p){if(a.status!=='ACTIVE'||!c.allowed(a,p))E.fail('PERMISSION_REQUIRED',403);if(a.scope?.allRegions!==true)E.fail('GLOBAL_SCOPE_REQUIRED',403);}
 function strict(v,keys){if(!v||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k)))E.fail('COMPANY_INPUT_INVALID');}
-async function scan(c,table,filter){let rows=[],cursor,pages=0;do{const projectionFields=[...new Set(fields)];const names=Object.fromEntries(projectionFields.map((f,i)=>['#f'+i,f]));const r=await c.db.send(new ScanCommand({TableName:table,ConsistentRead:true,ProjectionExpression:projectionFields.map((_,i)=>'#f'+i).join(','),ExpressionAttributeNames:names,Limit:250,ExclusiveStartKey:cursor,...(filter?{FilterExpression:'#f2 = :document',ExpressionAttributeValues:{':document':'COMPANY_ACCOUNTING_DOCUMENT'}}:{})}));rows.push(...(r.Items||[]));cursor=r.LastEvaluatedKey;if(++pages>200||rows.length>25000||c.deadline&&Date.now()>c.deadline)E.fail('COMPANY_REPORT_TOO_LARGE',503);}while(cursor);return rows;}
-async function data(c){const [platform,holds,wallets,documents]=await Promise.all([scan(c,tables.platform),scan(c,tables.holds),scan(c,tables.wallets),scan(c,c.table,true)]);return{platform,holds,wallets,documents};}
+async function scan(c,table,filter){let rows=[],cursor,pages=0;do{const names=Object.fromEntries(fields.map((f,i)=>['#f'+i,f]));const r=await c.db.send(new ScanCommand({TableName:table,ConsistentRead:true,Select:'SPECIFIC_ATTRIBUTES',ProjectionExpression:fields.map((_,i)=>'#f'+i).join(','),ExpressionAttributeNames:names,Limit:250,ExclusiveStartKey:cursor,...(filter?{FilterExpression:'#f2 = :document',ExpressionAttributeValues:{':document':'COMPANY_ACCOUNTING_DOCUMENT'}}:{})}));rows.push(...(r.Items||[]));cursor=r.LastEvaluatedKey;if(++pages>200||rows.length>25000||c.deadline&&Date.now()>c.deadline)E.fail('COMPANY_REPORT_TOO_LARGE',503);}while(cursor);return rows;}
+async function data(c){const sources=sourceTables(c);const [platform,holds,wallets,documents]=await Promise.all([scan(c,sources.platform),scan(c,sources.holds),scan(c,sources.wallets),scan(c,c.table,true)]);return{platform,holds,wallets,documents};}
 async function list(c,pk){let items=[],cursor,pages=0;do{const r=await c.db.send(new QueryCommand({TableName:c.table,KeyConditionExpression:'pk = :pk',ExpressionAttributeValues:{':pk':pk},ExclusiveStartKey:cursor,ConsistentRead:true,Limit:100}));items.push(...(r.Items||[]));cursor=r.LastEvaluatedKey;if(++pages>100)E.fail('COMPANY_LIST_INCOMPLETE',503);}while(cursor);return items;}
 async function enrich(c,r){
+ const ordersTable=sourceTables(c).orders;
  const ids=[...new Set([...r.orders.map(o=>o.orderId),...r.journals.map(j=>j.orderId)].filter(Boolean))],directory=new Map();
- for(let i=0;i<ids.length;i+=100){let request={WizzOrders:{Keys:ids.slice(i,i+100).map(id=>({PK:'ORDER#'+id,SK:'META'})),ConsistentRead:true,ProjectionExpression:'PK, SK, orderId, orderNumber, storeName, restaurantName, businessName'}};
-  for(let attempt=0;Object.keys(request).length;attempt++){if(attempt>=4)E.fail('COMPANY_ORDER_DIRECTORY_INCOMPLETE',503);const v=await c.db.send(new BatchGetCommand({RequestItems:request}));for(const o of v.Responses?.WizzOrders||[])directory.set(o.orderId||o.PK.slice(6),o);request=v.UnprocessedKeys||{};}
+ for(let i=0;i<ids.length;i+=100){let request={[ordersTable]:{Keys:ids.slice(i,i+100).map(id=>({PK:'ORDER#'+id,SK:'META'})),ConsistentRead:true,ProjectionExpression:'PK, SK, orderId, orderNumber, storeName, restaurantName, businessName'}};
+  for(let attempt=0;Object.keys(request).length;attempt++){if(attempt>=4)E.fail('COMPANY_ORDER_DIRECTORY_INCOMPLETE',503);const v=await c.db.send(new BatchGetCommand({RequestItems:request}));for(const o of v.Responses?.[ordersTable]||[])directory.set(o.orderId||o.PK.slice(6),o);request=v.UnprocessedKeys||{};}
  }
  for(const o of r.orders){const v=directory.get(o.orderId);o.orderNumber=v?.orderNumber||null;o.branchName=v?.storeName||v?.restaurantName||v?.businessName||null;}
  for(const j of r.journals)if(j.orderId){const v=directory.get(j.orderId);j.orderNumber=v?.orderNumber||null;if(j.reference===j.id&&v?.orderNumber)j.reference=v.orderNumber;}
@@ -37,7 +51,7 @@ async function makeDocument(c,a,v,now){strict(v,['action','requestId','type','am
   if(!id(v.reversedDocumentId))E.fail('COMPANY_INPUT_INVALID');original=await get(c,{pk:'COMPANY_DOCUMENT#'+v.reversedDocumentId,sk:'META'});if(!original||original.status!=='POSTED'||original.type==='REVERSAL'||E.totals(original.lines).debitMinor!==n)E.fail('COMPANY_REVERSAL_INVALID');lines=original.lines.map(l=>({...l,side:l.side==='DEBIT'?'CREDIT':'DEBIT'}));
  }else E.fail('COMPANY_INPUT_INVALID');
  const requestDigest=E.hash(v),documentId=v.requestId;return{pk:'COMPANY_DOCUMENT#'+documentId,sk:'META',kind:'COMPANY_ACCOUNTING_DOCUMENT',retentionClass:'FINANCIAL_SETTLEMENT',documentId,documentNumber:'CA-'+now.slice(0,10).replace(/-/g,'')+'-'+documentId.replace(/-/g,'').slice(0,12).toUpperCase(),type:v.type,status:'PENDING_APPROVAL',version:1,requestDigest,requestedBy:a.employeeId,createdAt:now,amountMinor:n,reference:v.reference.trim(),reason:v.reason.trim(),counterparty:v.counterparty.trim(),lines,accountPin,reversedDocumentId:original?.documentId||null,originalDigest:original?E.hash(original):null};}
-async function route(c,a,method,path,v={}){access(c,a,'finance.read');const now=new Date(c.now?c.now():Date.now()).toISOString();
+async function route(c,a,method,path,v={}){sourceTables(c);access(c,a,'finance.read');const now=new Date(c.now?c.now():Date.now()).toISOString();
  if(method==='GET'){
   const q=c.query||{};strict(q,['from','through','view','statementId']);
   if(q.view==='catalog')return{chart:Object.values(chart),expenseAccounts,externalAccounts:await list(c,'COMPANY_ACCOUNTS'),documents:(await scan(c,c.table,true)).map(r=>({documentId:r.documentId,documentNumber:r.documentNumber,type:r.type,status:r.status,amountMinor:r.amountMinor,reference:r.reference,reason:r.reason,counterparty:r.counterparty,requestedBy:r.requestedBy,createdAt:r.createdAt,postedAt:r.postedAt,lines:r.lines})),statements:(await list(c,'COMPANY_STATEMENTS')).map(r=>({statementId:r.statementId,reference:r.reference,from:r.from,through:r.through,createdAt:r.createdAt,sourceDigest:r.sourceDigest}))};
@@ -60,7 +74,7 @@ async function route(c,a,method,path,v={}){access(c,a,'finance.read');const now=
   const next={...row,status:v.action==='APPROVE_DOCUMENT'?'POSTED':'REJECTED',version:row.version+1,reviewReason:v.reason.trim(),reviewedBy:a.employeeId,reviewedAt:now,...(v.action==='APPROVE_DOCUMENT'?{postedAt:now}:{})};const ops=[c.guard(a),...(requester.employeeId!==a.employeeId?[c.guard(requester)]:[]),put(c,next,row),c.audit(a.employeeId,'COMPANY_'+next.status,{documentId:row.documentId,status:row.status},{documentId:row.documentId,status:next.status},randomUUID())];
   if(next.status==='POSTED'){
    E.totals(row.lines);
-   if(row.type==='EXPENSE_ACCRUAL'){const sources=await scan(c,tables.platform);if(sources.some(s=>s.kind==='CASHBOX_LEDGER_ENTRY'&&s.category==='EXPENSE'&&String(s.reference||'').trim().toUpperCase()===row.reference.toUpperCase()))E.fail('COMPANY_REFERENCE_ALREADY_IN_CASHBOOK',409);}
+   if(row.type==='EXPENSE_ACCRUAL'){const sources=await scan(c,sourceTables(c).platform);if(sources.some(s=>s.kind==='CASHBOX_LEDGER_ENTRY'&&s.category==='EXPENSE'&&String(s.reference||'').trim().toUpperCase()===row.reference.toUpperCase()))E.fail('COMPANY_REFERENCE_ALREADY_IN_CASHBOOK',409);}
    if(row.accountPin){const account=await get(c,{pk:'COMPANY_ACCOUNTS',sk:row.accountPin.accountId});if(!account||E.hash(account)!==E.hash(row.accountPin))E.fail('COMPANY_ACCOUNT_CHANGED',409);ops.push({ConditionCheck:{TableName:c.table,Key:{pk:account.pk,sk:account.sk},ConditionExpression:'#v=:v AND #s=:s',ExpressionAttributeNames:{'#v':'version','#s':'status'},ExpressionAttributeValues:{':v':account.version,':s':'ACTIVE'}}});}
    // Independent company-document subledger: prevents settling a debt or
    // spending a registered external-account balance twice under concurrency.
@@ -82,4 +96,4 @@ async function route(c,a,method,path,v={}){access(c,a,'finance.read');const now=
  }
  E.fail('COMPANY_ACTION_INVALID');
 }
-module.exports={route,PATH,fields,tables,data,list,makeDocument,parseAmount};
+module.exports={route,PATH,fields,tables,sourceTables,data,list,makeDocument,parseAmount};

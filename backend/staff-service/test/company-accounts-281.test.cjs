@@ -32,3 +32,15 @@ test('historical net has no invented invoice cost: malformed legacy allocation i
 test('unsafe sums never quietly round',()=>assert.throws(()=>E.add(Number.MAX_SAFE_INTEGER,1),/COMPANY_MONEY_OVERFLOW/));
 test('opening company debts do not invent period income or expense',async()=>{const f=setup();for(const [type,id]of [['OPENING_PAYABLE',D],['OPENING_RECEIVABLE','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']]){await R.route(f.c,f.people[A],'POST',R.PATH,{...proposal,type,requestId:id,reference:type});await R.route(f.c,f.people[B],'POST',R.PATH,{action:'APPROVE_DOCUMENT',documentId:id,reason:'مطابقة رصيد افتتاحي موثق'});}const docs=[...f.rows.values()].filter(r=>r.kind==='COMPANY_ACCOUNTING_DOCUMENT'),r=E.report({platform:[],holds:[],wallets:[],documents:docs},q,now);assert.equal(r.summary.revenueMinor,0);assert.equal(r.summary.expenseMinor,0);assert.equal(r.accounts.find(a=>a.account==='COMPANY_PAYABLE').closingMinor,-25000000);assert.equal(r.accounts.find(a=>a.account==='COMPANY_RECEIVABLE').closingMinor,25000000);});
 test('actual scan projection retains correction credit and exposes unpaid credit separately from debt',async()=>{const pos={pk:'MERCHANT_CORRECTIONS#b',sk:'POSITION',kind:'MERCHANT_CORRECTION_POSITION',branchId:'b',creditIqd:7000,creditPaidIqd:2000,debtIqd:3000,debtRecoveredIqd:1000,creditReservedIqd:0,debtReservedIqd:0};const data=await R.data({table:'staff',db:{send:async command=>{const q=command.input;if(q.TableName!=='staging-MerchantPlatform')return {Items:[]};const selected=Object.values(q.ExpressionAttributeNames);return {Items:[Object.fromEntries(Object.entries(pos).filter(([k])=>selected.includes(k)))]};}}});const report=E.report(data,q,now);assert.equal(report.current.merchantCorrectionPositions[0].creditMinor,5000000);assert.equal(report.current.merchantCorrectionPositions[0].debtMinor,2000000);assert.equal(report.summary.revenueMinor,0);});
+
+test('production accounting sources are isolated and scan projections have unique attributes',()=>{
+ const {sourceTables,fields}=require('../company-accounts');
+ const sources=sourceTables({environment:'production',table:'wizz-production-PlatformStaff'});
+ assert.deepEqual(sources,{
+  platform:'wizz-production-MerchantPlatform',holds:'wizz-production-Holds',
+  wallets:'wizz-production-Wallets',orders:'wizz-production-Orders',
+ });
+ assert.throws(()=>sourceTables({environment:'production',table:'staging-PlatformStaff'}),/COMPANY_PRODUCTION_BINDINGS_REQUIRED/);
+ assert.throws(()=>sourceTables({environment:'staging',table:'wizz-production-PlatformStaff'}),/COMPANY_ENVIRONMENT_INVALID/);
+ assert.equal(new Set(fields).size,fields.length);
+});
