@@ -3,6 +3,7 @@ const crypto=require('node:crypto');
 const {POOL}=require('./merchant-enrollment.cjs');
 const {TABLE}=require('./merchant-enrollment-store.cjs');
 const fail=()=>{throw Object.assign(Error('ACCOUNT_RECOVERY_REQUIRED'),{code:'ACCOUNT_RECOVERY_REQUIRED'});};
+const alreadyRegistered=()=>{throw Object.assign(Error('PHONE_ALREADY_REGISTERED'),{code:'PHONE_ALREADY_REGISTERED'});};
 const attrs=u=>Object.fromEntries((u?.Attributes||u?.UserAttributes||[]).map(a=>[a.Name,a.Value]));
 function createIdentity({db,cognito,GetCommand,PutCommand,UpdateCommand,ListUsersCommand,AdminCreateUserCommand,AdminGetUserCommand,AdminSetUserPasswordCommand,assertIdentityOpen,now=()=>Math.floor(Date.now()/1000)}){
  const find=async phone=>{
@@ -24,9 +25,18 @@ function createIdentity({db,cognito,GetCommand,PutCommand,UpdateCommand,ListUser
   fail();
  }
  return {
-  async assertPhoneAvailable(phone){const u=await find(phone);if(u)await validate(u,phone,true);},
+  async assertPhoneAvailable(phone){
+   const user=await find(phone);
+   if(!user)return;
+   await validate(user,phone,true);
+   if(user.UserStatus==='CONFIRMED')alreadyRegistered();
+  },
   async provisionVerified({phone,name,challengeId}){
    let user=await find(phone);
+   if(user?.UserStatus==='CONFIRMED'){
+    await validate(user,phone,false);
+    alreadyRegistered();
+   }
    if(!user){
     // One private marker wins account creation. A crash before saving Cognito's
     // generated subject deliberately requires recovery; no unrelated password is reset.

@@ -12,3 +12,12 @@ test('send passes only input and gateway source IP and forbids caching',async()=
 test('legal and verification routes use their separate services',async()=>{const h=createHttpHandler({env,initialize:async()=>({published:async()=>({revision:1}),service:{verify:async input=>({verified:input.sessionId})}})});assert.deepEqual(JSON.parse((await h(event('/legal'),context)).body),{bundle:{revision:1}});assert.deepEqual(JSON.parse((await h(event('/verify',{sessionId:'c'}),context)).body),{verified:'c'});});
 test('published legal version conflict is returned as actionable 409',async()=>{const h=createHttpHandler({env,initialize:async()=>({service:{verify:async()=>{throw Object.assign(Error('LEGAL_VERSION_CHANGED'),{code:'LEGAL_VERSION_CHANGED'});}}})});const r=await h(event('/verify'),context);assert.equal(r.statusCode,409);assert.equal(JSON.parse(r.body).code,'LEGAL_DOCUMENTS_CHANGED');});
 test('internal exception never exposes credentials or stack',async()=>{const h=createHttpHandler({env,initialize:async()=>{throw Error('secret credential stack');}});const r=await h(event(),context);assert.equal(r.statusCode,503);assert.doesNotMatch(r.body,/credential|stack|secret/);});
+test('registered phone returns a conflict without login credentials', async () => {
+  const h = createHttpHandler({env, initialize: async () => ({
+    service: {verify: async () => { throw Error('PHONE_ALREADY_REGISTERED'); }},
+  })});
+  const response = await h(event('/verify'), context);
+  assert.equal(response.statusCode, 409);
+  assert.equal(JSON.parse(response.body).code, 'PHONE_ALREADY_REGISTERED');
+  assert.doesNotMatch(response.body, /username|loginProof/);
+});

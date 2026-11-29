@@ -1,5 +1,5 @@
 const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
-const { DynamoDBDocumentClient, QueryCommand, DeleteCommand } = require('@aws-sdk/lib-dynamodb');
+const { DynamoDBDocumentClient, GetCommand, QueryCommand, DeleteCommand } = require('@aws-sdk/lib-dynamodb');
 const { SecretsManagerClient, GetSecretValueCommand } = require('@aws-sdk/client-secrets-manager');
 const { sign } = require('jsonwebtoken');
 const http2 = require('http2');
@@ -160,7 +160,7 @@ function buildPayload(orderId, statusData, eventType) {
   return JSON.stringify(base);
 }
 
-async function sendToOrder(orderId, statusData, eventType) {
+async function sendToOrder(orderId, statusData, eventType, ownerId) {
   if (!TABLE_NAME) throw new Error('Missing LIVE_ACTIVITIES_TABLE');
 
   const tokensResp = await dynamodb.send(
@@ -175,6 +175,7 @@ async function sendToOrder(orderId, statusData, eventType) {
   const results = [];
 
   for (const item of items) {
+    if (ownerId && (item.subjectId !== ownerId || item.ttl <= Date.now() / 1000)) continue;
     const token = item.activityPushToken;
     if (!token) continue;
 
@@ -208,7 +209,7 @@ async function publicPush(event, requestedEnd) {
     const ended=terminal(order.status);
     if(requestedEnd && !ended) return badRequest('Order is still active');
     // Client data is only an ownership-bearing request. Status and ETA are canonical.
-    const result=await sendToOrder(order.orderId,content(order),ended?'end':'update');
+    const result=await sendToOrder(order.orderId,content(order),ended?'end':'update',process.env.ENVIRONMENT==='production'?order.userSub:undefined);
     return ok({success:true,...result});
   }catch(e){
     const status=e instanceof SyntaxError?400:e.status||503;
@@ -219,3 +220,24 @@ exports.sendUpdate=event=>publicPush(event,false);
 exports.sendEnd=event=>publicPush(event,true);
 // Trusted in-process caller only; never map this helper to a public handler.
 exports.pushForOrder=sendToOrder;
+
+exports.productionOrderEvent = async event => {
+  if (process.env.ENVIRONMENT !== 'production' ||
+      event?.source !== 'wizz.production-order-live-activity' ||
+      typeof event.orderId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,149}$/.test(event.orderId)) {
+    throw Error('LIVE_ACTIVITY_EVENT_INVALID');
+  }
+  const read = async (TableName, Key) =>
+    (await dynamodb.send(new GetCommand({TableName, Key, ConsistentRead:true}))).Item;
+  const order = await read('wizz-production-Orders', {PK:'ORDER#'+event.orderId,SK:'META'});
+  const owner = order?.userSub;
+  if (order?.orderId !== event.orderId || !owner || owner !== order.userId || order.isGuestOrder ||
+      order.isDeleted || order.deletedAt || order.deletionRequestId) return {tokensAttempted:0};
+  const fence = await read('wizz-production-AccountDeletion', {pk:'ACCOUNT_LIFECYCLE#CUSTOMER#'+owner,sk:'META'});
+  if (fence) return {tokensAttempted:0};
+  const result = await sendToOrder(order.orderId, content(order), terminal(order.status) ? 'end' : 'update', owner);
+  if(result.results.some(row => !row.success && (row.error === 'APNS_FAILED' || Number(row.error) >= 500))) {
+    throw Error('LIVE_ACTIVITY_DELIVERY_RETRY');
+  }
+  return result;
+};

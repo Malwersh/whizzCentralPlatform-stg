@@ -14,3 +14,10 @@ test('missing name does not create identity',async()=>{const s=await started();a
 test('provider failure invalidates session',async()=>{const s=setup();s.d.deliver=async()=>{throw Error('unavailable');};await assert.rejects(s.service.send({phone:'07800868280'},{}));await assert.rejects(s.service.verify(s.input()));assert.equal(s.created(),0);});
 test('disabled and foreign pool fail before accessing provider',async()=>{for(const patch of [{enabled:false},{poolId:'foreign'}]){const s=setup();Object.assign(s.d,patch);s.d.config=async()=>{assert.fail('must not load secrets');};await assert.rejects(s.service.send({phone:'07800868280'},{}));}});
 test('closing identity cannot obtain session',async()=>{const s=await started();s.d.assertIdentityOpen=async()=>{throw Error('ACCOUNT_CLOSING');};await assert.rejects(s.service.verify(s.input()));});
+test('existing phone never reserves a challenge or sends an SMS',async()=>{
+ const s=setup();
+ s.d.assertPhoneAvailable=async()=>{throw Error('PHONE_ALREADY_REGISTERED');};
+ s.d.reserve=async()=>assert.fail('challenge reserved');
+ s.d.deliver=async()=>assert.fail('SMS sent');
+ await assert.rejects(s.service.send({phone:'07800868280'},{}),/PHONE_ALREADY_REGISTERED/);
+});

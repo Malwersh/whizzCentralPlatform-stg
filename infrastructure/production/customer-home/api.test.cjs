@@ -435,3 +435,21 @@ test('campaign list and details sign only eligible published campaign imagery an
     process.env=previous;
   }
 });
+
+test('bootstrap administrator publishes sound changes directly while timing changes require review', async () => {
+  const f = fixture();
+  f.admin.roles.push('bootstrap_admin');
+  const pk = 'OPERATIONAL_SETTINGS#ORDER_RECEPTION';
+  const { DEFAULTS } = require('../../../backend/staff-service/notification-settings-contract');
+  f.put('wizz-production-PlatformStaff', { pk, sk: 'CURRENT' }, { version: 1, values: DEFAULTS });
+  const values = { ...DEFAULTS, merchantNewOrder: 'merchant_bell' };
+  const saved = await f.sounds('/request', 'POST', { baseVersion:1, values, reason:'Update new order sound' });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(JSON.parse(saved.body).status, 'SAVED');
+  assert.equal(JSON.parse((await f.sounds()).body).current.values.merchantNewOrder, 'merchant_bell');
+  const timing = await f.sounds('/request', 'POST', {
+    baseVersion:2, values:{...values,merchantAcceptanceSeconds:360}, reason:'Update acceptance window',
+  });
+  assert.equal(timing.statusCode, 200, timing.body);
+  assert.equal(JSON.parse(timing.body).status, 'PENDING');
+});
