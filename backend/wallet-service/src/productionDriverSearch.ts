@@ -1,3 +1,4 @@
+import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
@@ -72,12 +73,13 @@ function regionPayload(area:Area) {
   return {id:area.id,name:area.name,district_name:area.districtName,governorate_name:area.governorateName};
 }
 
-export function createProductionDriverSearch({db,authenticate,locate,checkRegion,loadMap=createProductionDriverMap(db),now=Date.now}:{
+export function createProductionDriverSearch({db,authenticate,locate,checkRegion,loadMap=createProductionDriverMap(db),publishTripPoint,now=Date.now}:{
   db:DB;authenticate:(accessToken:string)=>Promise<{subjectId:string}>;
   locate:(point:Point)=>Promise<Area|null>;
   checkRegion:(profile:Row,area:Area,point:Point)=>Promise<Permission>;
   loadMap?:(point:Point,regionId:string)=>Promise<Row>;
   now?:()=>number;
+  publishTripPoint?:(driverId:string,orderId:string)=>Promise<void>;
 }) {
   return async (event:Row) => {
     const path=event?.resource;
@@ -240,6 +242,10 @@ export function createProductionDriverSearch({db,authenticate,locate,checkRegion
         ...(permission?.allowed?permission.guards:[]),
         updateChecked(liveGuard,'SET '+set.join(', '),names,values),
       ] as any}));
+      if (changes.tripLocation438 && publishTripPoint) {
+        try { await publishTripPoint(driverId,changes.tripLocation438.orderId); }
+        catch { console.warn('TRIP_POINT_BROADCAST_UNAVAILABLE'); }
+      }
       if(stop) return response(200,{success:true,message:'تم إيقاف البحث عن الطلبات.',data:{
         searchDuration:Math.max(0,Math.floor((actionTime-(Date.parse(state.searchStartedAt)||actionTime))/1000)),
         hadPendingOffer:Boolean(state.currentWaveOfferId),stoppedAt:at}});
@@ -273,7 +279,14 @@ export async function handler(event:Row) {
     const cognito=new CognitoIdentityProviderClient({maxAttempts:2});
     const regions=checkoutTables();
     const resolve=createDynamoRegionCoverage({db,tables:regions});
-    runtime=createProductionDriverSearch({db,authenticate:token=>authenticateFinancialIdentity(cognito,token,'DRIVER'),
+    const lambda=new LambdaClient({maxAttempts:1});
+    const target='arn:aws:lambda:us-east-1:746727375268:function:wizz-production-order-realtime-broadcast';
+    runtime=createProductionDriverSearch({db,
+      publishTripPoint:process.env.DRIVER_TRIP_BROADCAST==='true'?async (driverId,orderId)=>{
+        const invocation=await lambda.send(new InvokeCommand({FunctionName:target,InvocationType:'Event',
+          Payload:Buffer.from(JSON.stringify({source:'wizz.driver-location-438',schemaVersion:1,driverId,orderId}))}));
+        if (invocation.StatusCode!==202) throw Error('TRIP_BROADCAST_REJECTED');
+      }:undefined,authenticate:token=>authenticateFinancialIdentity(cognito,token,'DRIVER'),
       locate:async ({lat,lng})=>{
         const coverage=await resolve({latitude:lat,longitude:lng});
         if(!coverage) return null;

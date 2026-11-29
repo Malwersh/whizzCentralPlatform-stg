@@ -179,3 +179,71 @@ test('kitchen fanout receives only order and branch keys from the production str
   assert.deepEqual(batches[0][0].dynamodb.NewImage, marshall({ PK: 'ORDER#order1', SK: 'META', storeId: 'branch' }));
   assert.deepEqual(batches[0][0].dynamodb.OldImage, marshall({ PK: 'ORDER#order1', SK: 'META', storeId: 'old-branch' }));
 });
+
+test('trip points go only to the current order owner and stop at delivery', async () => {
+  const { createTripBroadcast } = require('../src/handlers/production-order-realtime');
+  const time = Date.parse('2026-11-27T12:00:00Z');
+  const active = {...order, status:'picked_up', pickedUpAt:new Date(time-1000).toISOString()};
+  const live = {driverId:'driver1',currentOrderId:'order1',
+    tripLocation438:{orderId:'order1',lat:31.9,lng:44.4,heading:8,accuracy:10,observedAt:new Date(time).toISOString()}};
+  const connections = {
+    owner:{role:'customer',subjectId:'customer1',orderId:'order1'},
+    other:{role:'customer',subjectId:'customer2'},
+    merchant:{role:'merchant',subjectId:'merchant1'},
+    differentOrder:{role:'customer',subjectId:'customer1',orderId:'order2'},
+  };
+  const sent = [];
+  const broadcast = createTripBroadcast({now:()=>time, send:async (id,data)=>sent.push({id,data}),
+    db:{send:async ({input})=>{
+      if (input.IndexName) return {Items:Object.keys(connections).map(connectionId=>({connectionId}))};
+      const key=input.Key;
+      const results={
+        Orders:active, DriverLiveState:live,
+        OrderConnections:{connectionId:key.connectionId,isActive:true,scope:{...connections[key.connectionId],expiresAt:time/1000+30}},
+        Customers:{userId:key.userId,isActive:true},
+      };
+      return {Item:results[input.TableName.replace('wizz-production-','')]};
+    }},
+  });
+  const event={source:'wizz.driver-location-438',schemaVersion:1,driverId:'driver1',orderId:'order1'};
+  assert.deepEqual(await broadcast(event),{sent:1});
+  assert.equal(sent[0].id,'owner');
+  assert.equal(sent[0].data.type,'driver_location');
+  active.status='delivered';
+  assert.deepEqual(await broadcast(event),{sent:0});
+});
+
+test('activity forwarding sends only the order ID once for relevant committed changes', async () => {
+  const forwarded = [];
+  const broadcast = createBroadcast({
+    db:{send:async () => ({})}, send:async () => {}, streamArn,
+    forwardActivity:async orderId => forwarded.push(orderId),
+  });
+  const record = (next, previous = order) => ({
+    eventSource:'aws:dynamodb', eventSourceARN:streamArn, eventName:'MODIFY',
+    dynamodb:{NewImage:marshall(next),OldImage:marshall(previous)},
+  });
+  await broadcast({Records:[
+    record({...order,unrelated:'change'}),
+    record({...order,status:'preparing'}),
+    record({...order,status:'ready_for_pickup'}),
+    {...record({...order,orderId:'foreign',PK:'ORDER#foreign'}),eventSourceARN:'foreign'},
+  ]});
+  assert.deepEqual(forwarded,['order1']);
+});
+
+test('customer notices forward only committed order state changes, once per batch', async () => {
+  const sent = [];
+  const broadcast = createBroadcast({
+    db:{send:async () => ({})}, send:async () => {}, streamArn,
+    forwardCustomerNotice:async id => sent.push(id),
+  });
+  const record = (next, previous = order) => ({
+    eventSource:'aws:dynamodb',eventSourceARN:streamArn,eventName:'MODIFY',
+    dynamodb:{NewImage:marshall(next),OldImage:marshall(previous)},
+  });
+  await broadcast({Records:[record({...order,estimatedDeliveryTime:'later'})]});
+  assert.deepEqual(sent,[]);
+  await broadcast({Records:[record({...order,status:'preparing'}),record({...order,status:'ready_for_pickup'})]});
+  assert.deepEqual(sent,['order1']);
+});
