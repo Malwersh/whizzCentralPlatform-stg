@@ -230,11 +230,13 @@ el('transfer-create').onclick=async()=>{
  }catch(e){el('transfer-message').textContent=e.message;}
  finally{el('transfer-create').disabled=false;}
 };
+const transferAppFields={customerEnabled:'السماح للزبون بإرسال تحويل',driverEnabled:'السماح للسائق بإرسال تحويل',merchantEnabled:'السماح للمطعم بإرسال تحويل'};
 const policyFields={minAmount:'أقل مبلغ',maxAmount:'أعلى مبلغ',driverDaily:'حد السائق اليومي',customerDaily:'حد الزبون اليومي',merchantDaily:'حد المطعم اليومي',platformDaily:'حد المنصة اليومي',requestTtlSeconds:'مدة الطلب بالثواني',reauthSeconds:'مدة إعادة التحقق بالثواني'};
 async function loadTransferSettings(){
  try{
   const data=await call('/wallet/funding/admin/transfer-settings');transferPolicy=data.config;el('transfer-settings-propose').textContent=data.directWrite?'حفظ الإعدادات':'إرسال للاعتماد';settingsPending=data.pending;
   el('transfer-setting-enabled').checked=transferPolicy.enabled;
+  for(const key of Object.keys(transferAppFields))el('transfer-setting-'+key).checked=transferPolicy[key]!==false;
   el('transfer-create').disabled=!can('finance.request')||!transferPolicy.enabled || !el('transfer-recipient').value;
   for(const key of Object.keys(policyFields)){const input=el('transfer-setting-'+key);if(!input)throw Error('تعذر تحميل نموذج إعدادات التحويل. حدّث الصفحة وأعد المحاولة.');input.value=transferPolicy[key];}
   el('transfer-amount').min=transferPolicy.minAmount;el('transfer-amount').max=transferPolicy.maxAmount;
@@ -243,14 +245,14 @@ async function loadTransferSettings(){
   const pending=!data.directWrite&&settingsPending?.status==='PENDING' && settingsPending.expiresAt>Date.now()/1000;
   el('transfer-settings-approve').hidden=!pending||!can('finance.settings.approve');el('transfer-settings-cancel').hidden=!pending||!(can('finance.settings.request')||can('finance.settings.approve'));
   el('transfer-settings-propose').disabled=!!pending;
-  if(pending){for(const key of ['enabled',...Object.keys(policyFields)]){const row=document.createElement('tr');cell(row,policyFields[key] || 'تفعيل التحويل');cell(row,String(transferPolicy[key]));cell(row,String(settingsPending.proposed[key]));el('transfer-settings-pending').append(row);}}
+  if(pending){for(const key of ['enabled',...Object.keys(transferAppFields),...Object.keys(policyFields)]){const row=document.createElement('tr');cell(row,policyFields[key] || transferAppFields[key] || 'تفعيل التحويل');cell(row,String(transferPolicy[key]));cell(row,String(settingsPending.proposed[key]));el('transfer-settings-pending').append(row);}}
   el('transfer-settings-message').textContent=pending?`تعديل بانتظار اعتماد مستقل. مقدم الطلب: ${settingsPending.requestedBy}. التعديل لا يسري قبل الاعتماد.`:`الإعدادات السارية — الإصدار ${transferPolicy.version}`;
  }catch(e){transferPolicy=null;el('transfer-create').disabled=true;el('transfer-policy-summary').textContent='تعذر تحميل الحدود؛ أعد المحاولة.';el('transfer-settings-message').textContent=e.message;}
 }
 el('transfer-settings-load').onclick=loadTransferSettings;
 el('transfer-settings-propose').onclick=async()=>{
  el('transfer-settings-propose').disabled=true;
- try{if(!transferPolicy)throw Error('أعد تحميل الإعدادات أولاً');const input={version:transferPolicy.version,enabled:el('transfer-setting-enabled').checked};for(const key of Object.keys(policyFields))input[key]=Number(el('transfer-setting-'+key).value);await call('/wallet/funding/admin/transfer-settings','POST',input);await loadTransferSettings();}
+ try{if(!transferPolicy)throw Error('أعد تحميل الإعدادات أولاً');const input={version:transferPolicy.version,enabled:el('transfer-setting-enabled').checked};for(const key of Object.keys(transferAppFields))input[key]=el('transfer-setting-'+key).checked;for(const key of Object.keys(policyFields))input[key]=Number(el('transfer-setting-'+key).value);await call('/wallet/funding/admin/transfer-settings','POST',input);await loadTransferSettings();}
  catch(e){el('transfer-settings-message').textContent=e.message;el('transfer-settings-propose').disabled=false;}
 };
 el('transfer-settings-approve').onclick=async()=>{

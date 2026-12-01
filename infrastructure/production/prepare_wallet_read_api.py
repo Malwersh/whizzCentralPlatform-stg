@@ -19,8 +19,26 @@ DRIVER_FUNDING = {
     'DriverTopupHistory': ('GET', '/wallet/topup/my-requests'),
 }
 DRIVER_FUNDING_DEPLOYMENT = 'DeploymentDriverManualFunding'
+CUSTOMER_READS = {
+    'CustomerWallet': '/wallet/customer/me',
+    'CustomerTransactions': '/wallet/customer/me/transactions',
+}
+CUSTOMER_DEPLOYMENT = 'DeploymentCustomerWalletReads'
+MOBILE_TRANSFERS = {
+    'MobileTransferContext': ('GET', '/wallet/transfers/context'),
+    'MobileTransferRecipient': ('GET', '/wallet/transfers/recipient'),
+    'MobileTransferHistory': ('GET', '/wallet/transfers/history'),
+    'MobileTransferStatus': ('GET', '/wallet/transfers/status'),
+    'MobileTransferSendCode': ('POST', '/wallet/transfers/otp/send'),
+    'MobileTransferVerifyCode': ('POST', '/wallet/transfers/otp/verify'),
+    'MobileTransferRequest': ('POST', '/wallet/transfers/request'),
+    'MobileTransferCancel': ('POST', '/wallet/transfers/cancel'),
+}
+MOBILE_TRANSFER_DEPLOYMENT = 'DeploymentMobileWalletTransfers'
 
-def build(include_driver_reads=False, include_transfer_policy_writes=False, include_driver_funding=False):
+
+
+def build(include_driver_reads=False, include_transfer_policy_writes=False, include_driver_funding=False, include_customer_reads=False, include_mobile_transfers=False):
     base = json.loads((ROOT / 'storage-auth.template.json').read_text())
     t = {k: v for k, v in base.items() if k not in ('Resources', 'Outputs')}
     t['Description'] = 'Production authenticated wallet API with scoped administrative topup review.'
@@ -34,10 +52,16 @@ def build(include_driver_reads=False, include_transfer_policy_writes=False, incl
         routes = {**routes, **TRANSFER_POLICY_WRITES}
     if include_driver_funding:
         routes.update({name: path for name, (_, path) in DRIVER_FUNDING.items()})
+    if include_customer_reads:
+        routes.update(CUSTOMER_READS)
+    if include_mobile_transfers:
+        routes.update({name: path for name, (_, path) in MOBILE_TRANSFERS.items()})
     for name, path in routes.items():
         method = 'PUT' if name == 'SaveFundingConfig' else ('POST' if name in ('AdminReceipt','ApproveTopup','RejectTopup') or name in TRANSFER_POLICY_WRITES else 'GET')
         if name in DRIVER_FUNDING:
             method = DRIVER_FUNDING[name][0]
+        if name in MOBILE_TRANSFERS:
+            method = MOBILE_TRANSFERS[name][0]
         prefix = ''
         parent = {'Fn::GetAtt': ['Api', 'RootResourceId']}
         for part in path.strip('/').split('/'):
@@ -71,7 +95,17 @@ def build(include_driver_reads=False, include_transfer_policy_writes=False, incl
         r[DRIVER_FUNDING_DEPLOYMENT] = {'Type': 'AWS::ApiGateway::Deployment',
             'DependsOn': list(routes)+list(dict.fromkeys(options))+[n+'Permission' for n in routes],
             'Properties': {'RestApiId': {'Ref': 'Api'}}}
-    r['Stage'] = {'Type': 'AWS::ApiGateway::Stage', 'Properties': {'RestApiId': {'Ref': 'Api'}, 'DeploymentId': {'Ref': DRIVER_FUNDING_DEPLOYMENT if include_driver_funding else TRANSFER_POLICY_DEPLOYMENT if include_transfer_policy_writes else (DRIVER_DEPLOYMENT if include_driver_reads else DEPLOYMENT)}, 'StageName': 'production', 'MethodSettings': [{'ResourcePath': '/*', 'HttpMethod': '*', 'DataTraceEnabled': False, 'ThrottlingBurstLimit': 10, 'ThrottlingRateLimit': 5}]}}
+    if include_customer_reads:
+        options = ['TransferSettingsOptions' if n == 'ProposeTransferPolicy' else n+'Options' for n in routes]
+        r[CUSTOMER_DEPLOYMENT] = {'Type': 'AWS::ApiGateway::Deployment',
+            'DependsOn': list(routes)+list(dict.fromkeys(options))+[n+'Permission' for n in routes],
+            'Properties': {'RestApiId': {'Ref': 'Api'}}}
+    if include_mobile_transfers:
+        options = ['TransferSettingsOptions' if name == 'ProposeTransferPolicy' else name+'Options' for name in routes]
+        r[MOBILE_TRANSFER_DEPLOYMENT] = {'Type': 'AWS::ApiGateway::Deployment',
+            'DependsOn': list(routes)+list(dict.fromkeys(options))+[name+'Permission' for name in routes],
+            'Properties': {'RestApiId': {'Ref': 'Api'}}}
+    r['Stage'] = {'Type': 'AWS::ApiGateway::Stage', 'Properties': {'RestApiId': {'Ref': 'Api'}, 'DeploymentId': {'Ref': MOBILE_TRANSFER_DEPLOYMENT if include_mobile_transfers else CUSTOMER_DEPLOYMENT if include_customer_reads else DRIVER_FUNDING_DEPLOYMENT if include_driver_funding else TRANSFER_POLICY_DEPLOYMENT if include_transfer_policy_writes else (DRIVER_DEPLOYMENT if include_driver_reads else DEPLOYMENT)}, 'StageName': 'production', 'MethodSettings': [{'ResourcePath': '/*', 'HttpMethod': '*', 'DataTraceEnabled': False, 'ThrottlingBurstLimit': 10, 'ThrottlingRateLimit': 5}]}}
     for resource in r.values():
         resource['Condition'] = 'IsProductionAccount'
     t['Resources'] = r

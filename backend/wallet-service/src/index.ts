@@ -14,7 +14,7 @@ import { transferSettingsOverview, proposeTransferSettings, approveTransferSetti
 import { requestTransfer, approveTransfer, listTransferRequests, TransferActor } from './transferService';
 import { reconciliationReport } from './reconciliation';
 import { sandboxConfig, sandboxOverview, createSandboxPayment, checkSandboxPayment, sandboxSettings, saveSandboxSettings, reconcileSandboxPayments, sandboxNotification } from './sandboxPayments';
-import { docClient, QueryCommand, ScanCommand, TABLES } from './db';
+import { docClient, GetCommand, QueryCommand, ScanCommand, TABLES } from './db';
 import { getFundingConfig, saveFundingConfig, receiptUpload, receiptView, validateReceipt, fundingError } from './fundingService';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { WalletService } from './walletService';
@@ -29,8 +29,20 @@ import {
 } from './utils';
 import { WalletError, WalletNotFoundError } from './types';
 
+function mobileTransfersEnabled(userType: string | undefined): boolean {
+ if (process.env.ENVIRONMENT === 'staging') return true;
+ if (process.env.ENVIRONMENT !== 'production' || !process.env.TRANSFER_OTP_SECRET_ARN) return false;
+ if (userType === 'customer') return process.env.CUSTOMER_TRANSFERS_ENABLED === 'true';
+ if (userType === 'driver') return process.env.DRIVER_TRANSFERS_ENABLED === 'true';
+ return userType === 'merchant' && process.env.MERCHANT_OWNER_TRANSFERS_ENABLED === 'true' &&
+  process.env.MERCHANT_OWNER_FINANCIAL_LOCK_ENABLED === 'true';
+}
+
 async function protectedMobileAccount(event:APIGatewayProxyEvent,userType:string,principalId:string,businessId?:string){
  const a=await mobileAccount(userType,principalId,businessId);
+ if(process.env.ENVIRONMENT==='production'&&a.type==='MERCHANT'&&a.isOwner!==true){
+  throw fundingError('يلزم حساب مالك المطعم لهذا المسار','WALLET_PERMISSION_REQUIRED',403);
+ }
  if(process.env.MERCHANT_OWNER_FINANCIAL_LOCK_ENABLED==='true'&&a.type==='MERCHANT'){
   a.ownerFinancialGuards=await merchantOwnerFinancialGuard(a,event.headers,{db:docClient});
  }
@@ -161,17 +173,23 @@ export async function handler(
     if (path.startsWith('/wallet/transfers/') && method === 'GET') {
       const a=await protectedMobileAccount(event,authorizer?.userType,authorizer?.userId,event.queryStringParameters?.businessId);
       if(path==='/wallet/transfers/members')return buildSuccessResponse(await merchantMembers(a));
-      if(path==='/wallet/transfers/context')return buildSuccessResponse({...await transferContext(a),phoneVerified:String(authorizer?.phoneVerified)==='true',verifiedPhone:authorizer?.verifiedPhone||''});
+      if(path==='/wallet/transfers/context'){
+        const context=await transferContext(a);
+        const eligible=mobileTransfersEnabled(authorizer?.userType) &&
+          (process.env.ENVIRONMENT==='staging'||a.type!=='MERCHANT'||a.isOwner===true);
+        return buildSuccessResponse({...context,canTransfer:eligible&&context.canTransfer,
+          phoneVerified:String(authorizer?.phoneVerified)==='true',verifiedPhone:authorizer?.verifiedPhone||''});
+      }
       if(path==='/wallet/transfers/recipient')return buildSuccessResponse(await transferRecipient(a,event.queryStringParameters?.phone||'',event.queryStringParameters?.type||'DRIVER'));
       if(path==='/wallet/transfers/status')return buildSuccessResponse(await transferStatus(a,event.queryStringParameters?.requestId||''));
       if(path==='/wallet/transfers/history')return buildSuccessResponse(await transferHistory(a,event.queryStringParameters?.cursor));
     }
-    if(['/wallet/transfers/otp/send','/wallet/transfers/otp/verify'].includes(path)&&method==='POST'){if(process.env.ENVIRONMENT!=='staging')return buildErrorResponse(409,'TRANSFERS_DISABLED','التحويل غير مفعل لهذه البيئة');const input=parseBody(event.body);const a=await protectedMobileAccount(event,authorizer?.userType,authorizer?.userId,input?.businessId);try{return buildSuccessResponse(path.endsWith('/send')?await sendTransferCode(a,(event.headers.Authorization||event.headers.authorization||'').replace(/^Bearer /,''),input):await verifyTransferCode(a,input));}catch(e:any){if(e.name==='TransactionCanceledException')return buildErrorResponse(429,'OTP_LIMIT','انتظر قبل إعادة المحاولة أو اطلب رمزًا جديدًا');throw e;}}
+    if(['/wallet/transfers/otp/send','/wallet/transfers/otp/verify'].includes(path)&&method==='POST'){if(!mobileTransfersEnabled(authorizer?.userType))return buildErrorResponse(409,'TRANSFERS_DISABLED','التحويل غير مفعل لهذه البيئة');const input=parseBody(event.body);const a=await protectedMobileAccount(event,authorizer?.userType,authorizer?.userId,input?.businessId);try{return buildSuccessResponse(path.endsWith('/send')?await sendTransferCode(a,(event.headers.Authorization||event.headers.authorization||'').replace(/^Bearer /,''),input):await verifyTransferCode(a,input));}catch(e:any){if(e.name==='TransactionCanceledException')return buildErrorResponse(429,'OTP_LIMIT','انتظر قبل إعادة المحاولة أو اطلب رمزًا جديدًا');throw e;}}
     if(path==='/wallet/transfers/members'&&method==='POST'){const input=parseBody(event.body);const a=await protectedMobileAccount(event,authorizer?.userType,authorizer?.userId,input?.businessId);return buildSuccessResponse(await saveMerchantMember(a,Number(authorizer?.authTime||0),input));}
     if(path==='/wallet/transfers/cancel'&&method==='POST'){const input=parseBody(event.body);const a=await protectedMobileAccount(event,authorizer?.userType,authorizer?.userId,input?.businessId);return buildSuccessResponse(await cancelMobileTransfer({id:a.principalId,type:a.type,account:a,authTime:Number(authorizer?.authTime||0)},input));}
     if (path === '/wallet/transfers/request' && method === 'POST') {
       const input=parseBody(event.body);const a=await protectedMobileAccount(event,authorizer?.userType,authorizer?.userId,input?.businessId);
-      if (process.env.ENVIRONMENT !== 'staging') return buildErrorResponse(409,'TRANSFERS_DISABLED','التحويل غير مفعل لهذه البيئة');
+      if (!mobileTransfersEnabled(authorizer?.userType)) return buildErrorResponse(409,'TRANSFERS_DISABLED','التحويل غير مفعل لهذه البيئة');
       return buildSuccessResponse(await requestTransfer({id:a.principalId,type:a.type,account:a,authTime:Number(authorizer?.authTime || 0)},input));
     }
     if(path.startsWith('/wallet/transfers/'))return buildErrorResponse(405,'METHOD_NOT_ALLOWED','هذه العملية غير متاحة');
@@ -271,6 +289,45 @@ export async function handler(
       if (!driverId) return buildErrorResponse(401,'UNAUTHORIZED','Driver authentication required');
       const result = await docClient.send(new QueryCommand({TableName:process.env.WALLET_NOTIFICATIONS_TABLE,IndexName:'ByDriver',KeyConditionExpression:'driverId = :driver',ExpressionAttributeValues:{':driver':driverId},ScanIndexForward:false,Limit:50}));
       return buildSuccessResponse({notifications:(result.Items || []).map(item=>({eventId:item.eventId,type:item.type,title:item.title,body:item.body,createdAt:item.createdAt,topupId:item.topupId,amount:item.amount}))});
+    }
+    if (method === 'GET' &&
+        (path === '/wallet/customer/me' || path === '/wallet/customer/me/transactions')) {
+      const customerId = authorizer?.userId;
+      if (authorizer?.userType !== 'customer' || !customerId) {
+        return buildErrorResponse(403, 'CUSTOMER_REQUIRED', 'حساب زبون مطلوب.');
+      }
+      const deletionTable = process.env.ACCOUNT_DELETION_TABLE;
+      if (!deletionTable) {
+        return buildErrorResponse(503, 'WALLET_UNAVAILABLE', 'خدمة المحفظة غير متاحة حاليًا.');
+      }
+      const lifecycle = await docClient.send(new GetCommand({
+        TableName: deletionTable,
+        Key: { pk: `ACCOUNT_LIFECYCLE#CUSTOMER#${customerId}`, sk: 'META' },
+        ConsistentRead: true,
+      }));
+      if (lifecycle.Item) {
+        return buildErrorResponse(403, 'WALLET_UNAVAILABLE', 'المحفظة غير متاحة لهذا الحساب.');
+      }
+      const { walletId } = await mobileAccount('customer', customerId);
+      if (path === '/wallet/customer/me') {
+        return buildSuccessResponse(await walletService.getWallet(walletId));
+      }
+      const query = event.queryStringParameters;
+      const limit = Number(query?.limit ?? 20);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+        return buildErrorResponse(400, 'INVALID_REQUEST', 'عدد الحركات المطلوب غير صالح.');
+      }
+      const nextToken = query?.nextToken;
+      if (nextToken !== undefined) {
+        try {
+          const key = JSON.parse(nextToken);
+          if (key?.walletId !== walletId || typeof key.sk !== 'string' ||
+              !key.sk.startsWith('ts#')) throw new Error('Invalid wallet cursor');
+        } catch {
+          return buildErrorResponse(400, 'INVALID_REQUEST', 'مؤشر الحركات غير صالح.');
+        }
+      }
+      return buildSuccessResponse(await walletService.getTransactions(walletId, limit, nextToken));
     }
     // Route handlers
     if (path === '/wallet/me' && method === 'GET') {

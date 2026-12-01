@@ -45,7 +45,9 @@ export function merchantFinancialBindings(env: NodeJS.ProcessEnv = process.env) 
   const result = {
     merchants: resolve('MERCHANTS_TABLE', 'WhizzMerchants_Businesses'),
     deletion: resolve('ACCOUNT_DELETION_TABLE', 'staging-AccountDeletion'),
-    sessions: resolve('MERCHANT_PLATFORM_TABLE', 'staging-MerchantPlatform'),
+    sessions: production
+      ? 'wizz-production-MerchantFinancialSessions'
+      : resolve('MERCHANT_PLATFORM_TABLE', 'staging-MerchantPlatform'),
   };
   if (production && new Set(Object.values(result)).size !== 3) {
     throw new Error('WALLET_BINDING_NOT_CONFIGURED: DISTINCT_OWNER_TABLES');
