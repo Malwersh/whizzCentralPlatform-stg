@@ -1,14 +1,14 @@
 import {MobileAccount,ensureMobileWallet} from './transferIdentity';
 import {CognitoIdentityProviderClient,ListUsersCommand} from '@aws-sdk/client-cognito-identity-provider';
 import {docClient,TABLES,GetCommand,QueryCommand,ScanCommand} from './db';
-import {getTransferSettings,baghdadDay} from './transferSettings';
+import {getTransferSettings,baghdadDay,transferSenderEnabled} from './transferSettings';
 import {fundingError} from './fundingService';
 export async function transferContext(a:MobileAccount){
  const walletId=a.walletId,settings=await getTransferSettings();
  const [wallet,daily]=await Promise.all([ensureMobileWallet(a).then(Item=>({Item})),docClient.send(new GetCommand({TableName:TABLES.IDEMPOTENCY_KEYS,Key:{idempotencyKey:`TRANSFER_DAILY#${walletId}#${baghdadDay()}`,sk:'META'},ConsistentRead:true}))]);
  if(!wallet.Item)throw fundingError('المحفظة غير متاحة','WALLET_UNAVAILABLE',409);
  const dailyLimit=a.type==='MERCHANT'?settings.merchantDaily:a.type==='CUSTOMER'?settings.customerDaily:settings.driverDaily;
- return {walletId,ownerType:a.type,isOwner:a.isOwner,available:wallet.Item.availableBalance,locked:wallet.Item.lockedBalance,canTransfer:settings.enabled&&wallet.Item.status==='ACTIVE',minAmount:settings.minAmount,maxAmount:settings.maxAmount,dailyLimit:dailyLimit,dailyUsed:daily.Item?.total||0,dailyRemaining:Math.max(0,dailyLimit-(daily.Item?.total||0)),day:baghdadDay(),timezone:'Asia/Baghdad',reauthSeconds:settings.reauthSeconds};
+ return {walletId,ownerType:a.type,isOwner:a.isOwner,available:wallet.Item.availableBalance,locked:wallet.Item.lockedBalance,canTransfer:transferSenderEnabled(settings,a.type)&&wallet.Item.status==='ACTIVE',minAmount:settings.minAmount,maxAmount:settings.maxAmount,dailyLimit:dailyLimit,dailyUsed:daily.Item?.total||0,dailyRemaining:Math.max(0,dailyLimit-(daily.Item?.total||0)),day:baghdadDay(),timezone:'Asia/Baghdad',reauthSeconds:settings.reauthSeconds};
 }
 export function normalizePhone(raw:string){const phone=raw.replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[\s()-]/g,'');const canonical=phone.startsWith('+964')?phone:phone.startsWith('964')?'+'+phone:phone.startsWith('07')?'+964'+phone.slice(1):'';if(!/^\+9647\d{9}$/.test(canonical))throw fundingError('أدخل رقم هاتف عراقي صحيح','INVALID_PHONE',400);return canonical;}
 export async function transferRecipient(a:MobileAccount,phone:string,type:string='DRIVER'){

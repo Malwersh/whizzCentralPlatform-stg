@@ -3,7 +3,7 @@ import {directWrite} from './writeWorkflow';
 import {transferVerification} from './transferVerification';
 import {MobileAccount,merchantGuards} from './transferIdentity';
 import {financialStaff,staffGuard,approvalAmount} from './staffAccess';
-import { getTransferSettings, settingsGuard, baghdadDay, TransferSettings } from './transferSettings';
+import { getTransferSettings, settingsGuard, baghdadDay, TransferSettings, transferSenderEnabled } from './transferSettings';
 import { createHash } from 'crypto';
 import { docClient, TABLES, GetCommand, ScanCommand, TransactWriteCommand } from './db';
 import { fundingError } from './fundingService';
@@ -48,7 +48,7 @@ export async function requestTransfer(actor: TransferActor, input: any) {
   const previous=await record(input.requestId);
   if(previous){same(previous,input,source,actor.id);return previous;}
   validate(input,settings);
-  if(!settings.enabled)throw error('التحويلات موقوفة من الإعدادات','TRANSFERS_DISABLED',409);
+  if(!transferSenderEnabled(settings,actor.type))throw error('التحويلات موقوفة من الإعدادات','TRANSFERS_DISABLED',409);
   if(actor.type!=='FINANCE'){const mobile=actor.account||{principalId:actor.id,ownerId:actor.id,type:actor.type,walletId:source};actor={...actor,stepUp:await transferVerification(mobile,input,settings.reauthSeconds)};}
   recent(actor,settings);
   const sourceSnapshot=await wallet(source),destinationSnapshot=await wallet(input.recipientWalletId);
@@ -92,7 +92,7 @@ function canApproveOwn(actor:TransferActor,staff:any) {
 async function execute(o:any,actor:TransferActor,approval:boolean) {
   const settings=await getTransferSettings();
   recent(actor,settings);
-  if(!settings.enabled || o.amount<settings.minAmount || o.amount>settings.maxAmount)throw error('التحويل لا يطابق الإعدادات الحالية','TRANSFER_SETTINGS_CHANGED',409);
+  if(!transferSenderEnabled(settings,actor.type) || o.amount<settings.minAmount || o.amount>settings.maxAmount)throw error('التحويل لا يطابق الإعدادات الحالية','TRANSFER_SETTINGS_CHANGED',409);
   const [source,destination]=await Promise.all([wallet(o.sourceWalletId),wallet(o.recipientWalletId)]);
   if(source.availableBalance<o.amount)throw error('الرصيد المتاح غير كافٍ؛ المحجوز لا يمكن تحويله','INSUFFICIENT_AVAILABLE_BALANCE',409);
   if(!Number.isSafeInteger(destination.availableBalance+o.amount))throw error('تجاوز حد الرصيد','BALANCE_LIMIT',409);
@@ -103,7 +103,7 @@ async function execute(o:any,actor:TransferActor,approval:boolean) {
   const ownApproval=approval&&o.requestedBy===actor.id&&canApproveOwn(actor,approver);
   if(approval&&o.requestedBy===actor.id&&!directWrite()&&!ownApproval)
     throw error('منشئ الطلب لا يستطيع اعتماده','SECOND_APPROVER_REQUIRED',403);
-  if(ownApproval&&(!Number.isSafeInteger(approver.approvalLimit)||o.amount>approver.approvalLimit))
+  if(ownApproval&&(!approver||!Number.isSafeInteger(approver.approvalLimit)||o.amount>approver.approvalLimit))
     throw error('المبلغ يتجاوز سقف اعتماد المدير','STAFF_APPROVAL_LIMIT',403);
   approvalAmount(approver,o.amount);
   const items:any[]=[...(actor.stepUp?[actor.stepUp.guard]:[]),...(actor.account?merchantGuards(actor.account):[]),...(approver?[staffGuard(approver)]:[]),...(requester&&o.requestedBy!==actor.id?[staffGuard(requester)]:[]),settingsGuard(settings)];

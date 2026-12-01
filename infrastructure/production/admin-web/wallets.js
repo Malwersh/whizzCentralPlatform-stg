@@ -161,6 +161,11 @@ function settingsSummary(title, config, fields, caption = null) {
 }
 
 const seconds = n => Number.isFinite(n) ? new Intl.NumberFormat('ar-IQ').format(n) + ' ثانية' : 'غير متاح';
+const transferAppFields = [
+ ['customerEnabled', 'السماح للزبون بإرسال تحويل'],
+ ['driverEnabled', 'السماح للسائق بإرسال تحويل'],
+ ['merchantEnabled', 'السماح للمطعم بإرسال تحويل'],
+];
 const editableTransferFields = [
  ...transferLimits,
  ['requestTtlSeconds', 'مدة الطلب', seconds],
@@ -201,6 +206,7 @@ function transferPolicyEditor(transfer) {
   form.append(
    node('p', transfer.launchAdminMayApprove ? 'الطلب بانتظار الاعتماد. يمكن لحساب إدارة الإطلاق اعتماده.' : 'طلب بانتظار اعتماد مسؤول مالي آخر.'),
    node('p', pending.proposed.enabled ? 'الطلب يقترح تفعيل التحويل.' : 'الطلب يقترح إبقاء التحويل متوقفًا.'),
+   ...transferAppFields.map(([key, label]) => node('p', label + ' · ' + (pending.proposed[key] === false ? 'متوقف' : 'مسموح'))),
    settingsSummary('القيم المقترحة', pending.proposed, editableTransferFields, 'بانتظار الاعتماد')
   );
   for (const [action, label] of [['approve', 'اعتماد السياسة'], ['cancel', 'إلغاء الطلب']]) {
@@ -221,6 +227,15 @@ function transferPolicyEditor(transfer) {
  const toggle = node('label', 'تفعيل التحويل في السياسة ');
  toggle.append(enabled);
  form.append(toggle);
+ const appFields = transferAppFields.map(([key, label]) => {
+  const row = node('label', label + ' ');
+  const field = document.createElement('input');
+  field.type = 'checkbox';
+  field.checked = transfer.config[key] !== false;
+  row.append(field);
+  form.append(row);
+  return [key, field];
+ });
  const fields = [];
  for (const [key, label] of editableTransferFields) {
   const wrapper = node('label', label + (key.endsWith('Seconds') ? ' بالثواني ' : ' بالدينار '));
@@ -242,7 +257,7 @@ function transferPolicyEditor(transfer) {
   event.preventDefault();
   if (!form.reportValidity()) return;
   const values = Object.fromEntries(fields.map(([key, field]) => [key, field.valueAsNumber]));
-  submit('transfer-settings', {...values, version: transfer.config.version, enabled: enabled.checked});
+  submit('transfer-settings', {...values, ...Object.fromEntries(appFields.map(([key, field]) => [key, field.checked])), version: transfer.config.version, enabled: enabled.checked});
  };
  return form;
 }
