@@ -25,6 +25,7 @@ function createIdentity({db,cognito,GetCommand,PutCommand,UpdateCommand,ListUser
   fail();
  }
  return {
+  findPhone:find,
   async assertPhoneAvailable(phone){
    const user=await find(phone);
    if(!user)return;
