@@ -706,6 +706,9 @@ async function handleChatMessage(connectionId, message, apiGatewayClient) {
             TableName: env.WALLET_NOTIFICATIONS_TABLE,
             Item: customerNotice, ConditionExpression: 'attribute_not_exists(eventId)'
         }});
+        transaction.push(...require('../src/utils/driver-inbox').supportReply(
+            sessionRecord, chatMessageItem, env.WALLET_NOTIFICATIONS_TABLE, env.SUPPORT_LIFECYCLE_TABLE,
+            transaction[0].Update));
         if (receipt) transaction.push({Put: {TableName: receipt.table,
             Item: {receiptId: receipt.receiptId, sessionId, messageId, contentHash: receipt.contentHash, ttl: chatMessageItem.ttl},
             ConditionExpression: 'attribute_not_exists(receiptId)'}});

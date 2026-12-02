@@ -6,6 +6,8 @@ ROOT=Path(__file__).resolve().parent
 def build():
  base=json.loads((ROOT/'storage-auth.template.json').read_text());t={k:v for k,v in base.items() if k not in ['Resources','Outputs']};t['Description']='Production driver onboarding, vehicle management and private document upload.'
  t['Parameters'].update(ArtifactKey={'Type':'String','AllowedPattern':'driver-profile/[a-f0-9]{64}.zip'},ArtifactVersion={'Type':'String','MinLength':1})
+ t['Parameters']['DriverApprovedPhotoRequired']={'Type':'String','Default':'false','AllowedValues':['false','true']}
+ t['Parameters']['DriverNameChangeRequestsEnabled']={'Type':'String','Default':'true','AllowedValues':['false','true']}
  t['Parameters']['ProfileApiEnabled']={'Type':'String','Default':'false','AllowedValues':['false','true']}
  def sub(s):return {'Fn::Sub':s}
  def table(n):return sub('arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/wizz-production-'+n)
@@ -15,7 +17,7 @@ def build():
  def add(n,kind,p):r[n]={'Type':kind,'Condition':'IsProductionAccount','Properties':p}
  add('LogGroup','AWS::Logs::LogGroup',{'LogGroupName':log,'RetentionInDays':90});r['LogGroup'].update(DeletionPolicy='Retain',UpdateReplacePolicy='Retain')
  add('Role','AWS::IAM::Role',{'AssumeRolePolicyDocument':{'Version':'2012-10-17','Statement':[{'Effect':'Allow','Principal':{'Service':'lambda.amazonaws.com'},'Action':'sts:AssumeRole'}]},'Policies':[{'PolicyName':'DriverOnboardingOnly','PolicyDocument':{'Version':'2012-10-17','Statement':statements}}]})
- add('Function','AWS::Lambda::Function',{'FunctionName':'wizz-production-driver-profile','Runtime':'nodejs22.x','Handler':'index.handler','MemorySize':256,'Timeout':25,'Role':{'Fn::GetAtt':['Role','Arn']},'Code':{'S3Bucket':'wizz-production-artifacts-746727375268-us-east-1','S3Key':{'Ref':'ArtifactKey'},'S3ObjectVersion':{'Ref':'ArtifactVersion'}},'Environment':{'Variables':{'ENVIRONMENT':'production','PROFILE_API_ENABLED':{'Ref':'ProfileApiEnabled'}}},'LoggingConfig':{'LogGroup':{'Ref':'LogGroup'}}})
+ add('Function','AWS::Lambda::Function',{'FunctionName':'wizz-production-driver-profile','Runtime':'nodejs22.x','Handler':'index.handler','MemorySize':256,'Timeout':25,'Role':{'Fn::GetAtt':['Role','Arn']},'Code':{'S3Bucket':'wizz-production-artifacts-746727375268-us-east-1','S3Key':{'Ref':'ArtifactKey'},'S3ObjectVersion':{'Ref':'ArtifactVersion'}},'Environment':{'Variables':{'ENVIRONMENT':'production','PROFILE_API_ENABLED':{'Ref':'ProfileApiEnabled'},'DRIVER_APPROVED_PHOTO_REQUIRED':{'Ref':'DriverApprovedPhotoRequired'},'DRIVER_NAME_CHANGE_REQUESTS_ENABLED':{'Ref':'DriverNameChangeRequestsEnabled'}}},'LoggingConfig':{'LogGroup':{'Ref':'LogGroup'}}})
  add('Api','AWS::ApiGateway::RestApi',{'Name':'wizz-production-driver-profile','EndpointConfiguration':{'Types':['REGIONAL']}})
  add('Authorizer','AWS::ApiGateway::Authorizer',{'Name':'ProductionDriverPoolOnly','RestApiId':{'Ref':'Api'},'Type':'COGNITO_USER_POOLS','IdentitySource':'method.request.header.Authorization','ProviderARNs':[sub('arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/us-east-1_5sUT54eCB')]})
  add('DriverResource','AWS::ApiGateway::Resource',{'RestApiId':{'Ref':'Api'},'ParentId':{'Fn::GetAtt':['Api','RootResourceId']},'PathPart':'driver'})

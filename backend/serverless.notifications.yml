@@ -100,6 +100,12 @@ provider:
           Resource:
             - arn:aws:dynamodb:${self:provider.region}:*:table/staging-AccountDeletion
         - Effect: Allow
+          Action: dynamodb:PutItem
+          Resource: arn:aws:dynamodb:us-east-1:699561669180:table/staging-WalletNotifications
+          Condition:
+            'ForAllValues:StringLike':
+              'dynamodb:LeadingKeys': ['DRIVER_INBOX#*']
+        - Effect: Allow
           Action:
             - secretsmanager:GetSecretValue
           Resource: "*"
@@ -164,6 +170,8 @@ functions:
           cors: true
 
   pushSendWaveOffer:
+    environment:
+      DRIVER_INBOX_TABLE: staging-WalletNotifications
     handler: src/handlers/push-wave-offer.sendWaveOffer
     timeout: 30
     events:

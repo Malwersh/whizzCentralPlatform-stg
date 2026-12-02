@@ -14,7 +14,8 @@ import { transferSettingsOverview, proposeTransferSettings, approveTransferSetti
 import { requestTransfer, approveTransfer, listTransferRequests, TransferActor } from './transferService';
 import { reconciliationReport } from './reconciliation';
 import { sandboxConfig, sandboxOverview, createSandboxPayment, checkSandboxPayment, sandboxSettings, saveSandboxSettings, reconcileSandboxPayments, sandboxNotification } from './sandboxPayments';
-import { docClient, GetCommand, QueryCommand, ScanCommand, TABLES } from './db';
+import {readDriverNotifications} from './driverNotifications';
+import { docClient, GetCommand, ScanCommand, TABLES } from './db';
 import { getFundingConfig, saveFundingConfig, receiptUpload, receiptView, validateReceipt, fundingError } from './fundingService';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { WalletService } from './walletService';
@@ -287,8 +288,11 @@ export async function handler(
 
     if (path === '/wallet/me/notifications' && method === 'GET') {
       if (!driverId) return buildErrorResponse(401,'UNAUTHORIZED','Driver authentication required');
-      const result = await docClient.send(new QueryCommand({TableName:process.env.WALLET_NOTIFICATIONS_TABLE,IndexName:'ByDriver',KeyConditionExpression:'driverId = :driver',ExpressionAttributeValues:{':driver':driverId},ScanIndexForward:false,Limit:50}));
-      return buildSuccessResponse({notifications:(result.Items || []).map(item=>({eventId:item.eventId,type:item.type,title:item.title,body:item.body,createdAt:item.createdAt,topupId:item.topupId,amount:item.amount}))});
+      const page = await readDriverNotifications(docClient, process.env.WALLET_NOTIFICATIONS_TABLE,
+        driverId, event.queryStringParameters?.cursor);
+      return page === null
+        ? buildErrorResponse(400, 'INVALID_CURSOR', 'مرجع صفحة الإشعارات غير صالح')
+        : buildSuccessResponse(page);
     }
     if (method === 'GET' &&
         (path === '/wallet/customer/me' || path === '/wallet/customer/me/transactions')) {

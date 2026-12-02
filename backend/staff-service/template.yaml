@@ -102,6 +102,7 @@ Resources:
           FRONTEND_ORIGIN: https://staging.d2vmebm1e1n95m.amplifyapp.com
       Policies:
         - arn:aws:iam::699561669180:policy/MerchantBranchWalletProvisioning
+        - arn:aws:iam::699561669180:policy/StagingDriverInboxEventWrites
         - !Ref MerchantOwnershipCompletionNotificationPolicy
         - arn:aws:iam::699561669180:policy/StagingMerchantOwnershipPreflightReadOnly
         - arn:aws:iam::699561669180:policy/StagingMerchantOwnershipApprovalOnly

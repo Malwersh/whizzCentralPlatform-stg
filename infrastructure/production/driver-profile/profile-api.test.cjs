@@ -123,3 +123,54 @@ test('renewing the active vehicle pins its new registration and waits for fresh 
  assert.ok(ops.some(x=>x.ConditionCheck?.TableName==='wizz-production-DriverLiveState'));
  assert.equal(ops.find(x=>x.Update).Update.ExpressionAttributeValues[':cregistrationPaperUrl'],replacement);
 });
+
+test('selfie replacement queues a private image without replacing the approved photo', async () => {
+ const h = harness({patch:{status:'APPROVED',profilePhoto:'previous-photo'}});
+ const fileData = Buffer.from([255,216,255,1,2,3,4,5]).toString('base64');
+ const r = await h.api(event('POST','/driver/documents/upload',{
+  documentType:'profile_selfie',contentType:'image/jpeg',fileData,
+ }));
+ assert.equal(r.statusCode,200);
+ assert.match(h.calls.find(call=>call.Bucket).Key,/\/profile_selfie\/.*\.jpg$/);
+ const write = h.calls.find(call=>call.TransactItems).TransactItems[1].Update;
+ assert.equal(write.ExpressionAttributeNames['#doc'],'pendingProfilePhotoUrl');
+ assert.ok(!Object.values(write.ExpressionAttributeNames).includes('profilePhoto'));
+ assert.throws(()=>uploadInput({documentType:'profile_selfie',contentType:'application/pdf',fileData}));
+});
+
+test('approved driver name changes require reviewed profile management', async () => {
+ const h = harness({patch: {status: 'APPROVED', profileSchemaVersion: 2}});
+ const response = await h.api(event('PUT', '/driver/me', {name: 'محمد علي'}));
+ assert.equal(response.statusCode, 409);
+ assert.equal(JSON.parse(response.body).code, 'USE_REVIEWED_PROFILE_MANAGEMENT');
+ assert.ok(!h.calls.some(call => call.TransactItems));
+});
+
+test('name evidence queues a separate review without changing the approved name or identity document', async t => {
+ const flag = 'DRIVER_NAME_CHANGE_REQUESTS_ENABLED';
+ const previous = process.env[flag];
+ t.after(() => {
+  if (previous === undefined) delete process.env[flag];
+  else process.env[flag] = previous;
+ });
+ process.env[flag] = 'true';
+ const body = {documentType:'name_change_evidence',contentType:'application/pdf',
+  fileData:Buffer.from('%PDF-1.7 example').toString('base64'),proposedName:' محمد علي '};
+ const h = harness({patch:{status:'APPROVED',name:'محمد'}});
+ const result = await h.api(event('POST','/driver/documents/upload',body));
+ assert.equal(result.statusCode,200);
+ const [lifecycle,write] = h.calls.find(call=>call.TransactItems).TransactItems;
+ assert.ok(lifecycle.ConditionCheck);
+ assert.equal(write.Update.UpdateExpression,'SET #request = :request, #time = :time');
+ const proposal = write.Update.ExpressionAttributeValues[':request'];
+ assert.equal(proposal.proposedName,'محمد علي');
+ assert.equal(proposal.status,'PENDING_REVIEW');
+ assert.ok(proposal.evidenceUrl.startsWith('s3://'+bucket+'/drivers/'+sub+'/name_change_evidence/'));
+ assert.equal(JSON.parse(result.body).evidenceUrl,undefined);
+ const pending = harness({patch:{status:'APPROVED',name:'محمد',nameChangeRequest:proposal}});
+ const profile = await pending.api(event('GET','/driver/me'));
+ assert.equal(JSON.parse(profile.body).data.name,'محمد');
+ assert.equal(JSON.parse(profile.body).data.nameChangeRequest.evidenceUrl,undefined);
+ assert.equal((await pending.api(event('POST','/driver/documents/upload',body))).statusCode,409);
+ assert.ok(!pending.calls.some(call=>call.Bucket||call.TransactItems));
+});

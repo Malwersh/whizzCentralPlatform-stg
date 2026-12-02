@@ -46,6 +46,7 @@ def build(include_performance=False):
         'Holds': ((), ('GetItem','ConditionCheckItem')),
         'OrderConnections': ((), ('GetItem',)),
         'PushDeviceTokens': ((), ('GetItem',)),
+        'WalletNotifications': (('DRIVER_INBOX#*',), ('PutItem',)),
     }
     bindings = json.loads((ROOT/'wallet-identity-bindings.json').read_text())['identities']
     statements = [
@@ -79,6 +80,7 @@ def build(include_performance=False):
         'PINNED_FINANCIAL_PUSH_MODE':'REQUIRED','PINNED_DISPATCH_ACCOUNT_ID':ACCOUNT,
         'DRIVER_WORK_REGION_ENFORCE':'true','DRIVER_VEHICLE_REGISTRY_ENFORCE':'true',
         'PUSH_TOKENS_TABLE':'wizz-production-PushDeviceTokens',
+        'DRIVER_INBOX_TABLE':'wizz-production-WalletNotifications',
         'REALTIME_MANAGEMENT_URL':'https://9plheg8f1h.execute-api.us-east-1.amazonaws.com/production',
         'FINANCIAL_ROUTING_SECRET_ARN':ref('MapboxProductionSecretArn'),
         'FIREBASE_ADMIN_SA_SECRET_ID':ref('FirebaseProductionSecretArn'),

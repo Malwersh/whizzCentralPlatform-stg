@@ -1,7 +1,7 @@
 'use strict';
 const {createHash,randomUUID}=require('crypto');
 const MAX_VEHICLES=12;
-const criticalFields=['driverId','updatedAt','vehicleRegistry','vehicleOperational','personalDocumentReview','vehicleType','vehiclePlate','registrationPaperUrl','drivingLicenseUrl','nationalIdUrl','status','registrationStatus','isActive','work_region_id','home_region_id','isDeleted','deletedAt','deletionRequestId','isSuspended','isBanned'];
+const criticalFields=['driverId','updatedAt','vehicleRegistry','vehicleOperational','personalDocumentReview','pendingProfilePhotoUrl','approvedProfilePhotoUrl','vehicleType','vehiclePlate','registrationPaperUrl','drivingLicenseUrl','nationalIdUrl','status','registrationStatus','isActive','work_region_id','home_region_id','isDeleted','deletedAt','deletionRequestId','isSuspended','isBanned'];
 const fail=(code,status=409)=>{throw Object.assign(Error(code),{code,status,statusCode:status});};
 const clone=x=>JSON.parse(JSON.stringify(x));
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(x);
@@ -53,7 +53,8 @@ function eligibility(p,now=Date.now()){
  const dates=[v.review.expiresAt,p.personalDocumentReview.drivingLicense.expiresAt,p.personalDocumentReview.nationalId.expiresAt].filter(Boolean).map(Date.parse);
  return {eligible:true,code:'ELIGIBLE',validUntil:dates.length?new Date(Math.min(...dates)).toISOString():null,vehicle:{id:v.id,type:v.type,plateNumber:v.plateNumber,make:v.make,model:v.model,color:v.color,registryVersion:r.version,fingerprint:fingerprint(v)},workRegionId:p.work_region_id};
 }
-function view(p,now=Date.now(),staff=false){const r=registry(p);return {version:r.version,initialized:p.vehicleRegistry!==undefined,activeId:r.activeId,eligibility:eligibility(p,now),vehicles:Object.values(r.items).map(v=>({...v,effectiveStatus:vehicleStatus(v,now),...(staff?{}:{registrationUrl:undefined,review:v.review?{status:v.review.status,reason:v.review.reason,expiresAt:v.review.expiresAt,noExpiry:v.review.noExpiry}:null})})),events:staff?r.events:r.events.map(({id,action,vehicleId,documentKind,staff,at,decision,reason})=>({id,action,vehicleId,documentKind,staff,at,decision,reason})),documents:['drivingLicense','nationalId'].map(kind=>({kind,uploaded:text(p[kind+'Url'],2000),status:documentStatus(p.personalDocumentReview?.[kind],p[kind+'Url'],now),review:staff?(p.personalDocumentReview?.[kind]??null):p.personalDocumentReview?.[kind]?{status:p.personalDocumentReview[kind].status,reason:p.personalDocumentReview[kind].reason,expiresAt:p.personalDocumentReview[kind].expiresAt}:null,...(staff?{url:p[kind+'Url']||null}:{})})),profile:{status:p.status,registrationStatus:p.registrationStatus,isActive:p.isActive,name:p.name||p.fullName||'',vehicleType:p.vehicleType||'',workRegionId:p.work_region_id||null,workRegionName:p.work_region_name||'',governorateName:p.governorate_name||''}};}
+function documentUrl(p,kind){return kind==='profilePhoto'?p.pendingProfilePhotoUrl:p[kind+'Url'];}
+function view(p,now=Date.now(),staff=false){const r=registry(p);return {version:r.version,initialized:p.vehicleRegistry!==undefined,activeId:r.activeId,eligibility:eligibility(p,now),vehicles:Object.values(r.items).map(v=>({...v,effectiveStatus:vehicleStatus(v,now),...(staff?{}:{registrationUrl:undefined,review:v.review?{status:v.review.status,reason:v.review.reason,expiresAt:v.review.expiresAt,noExpiry:v.review.noExpiry}:null})})),events:staff?r.events:r.events.map(({id,action,vehicleId,documentKind,staff,at,decision,reason})=>({id,action,vehicleId,documentKind,staff,at,decision,reason})),documents:['drivingLicense','nationalId','profilePhoto'].map(kind=>({kind,uploaded:text(documentUrl(p,kind),2000),status:documentStatus(p.personalDocumentReview?.[kind],documentUrl(p,kind),now),review:staff?(p.personalDocumentReview?.[kind]??null):p.personalDocumentReview?.[kind]?{status:p.personalDocumentReview[kind].status,reason:p.personalDocumentReview[kind].reason,expiresAt:p.personalDocumentReview[kind].expiresAt}:null,...(staff?{url:documentUrl(p,kind)||null}:{})})),profile:{status:p.status,registrationStatus:p.registrationStatus,isActive:p.isActive,name:p.name||p.fullName||'',vehicleType:p.vehicleType||'',workRegionId:p.work_region_id||null,workRegionName:p.work_region_name||'',governorateName:p.governorate_name||''}};}
 function fence(table,key,p,fields=criticalFields){const names={},values={},terms=[];fields.forEach((f,i)=>{names['#f'+i]=f;if(p?.[f]===undefined)terms.push('attribute_not_exists(#f'+i+')');else{values[':v'+i]=p[f];terms.push('#f'+i+'=:v'+i);}});return {ConditionCheck:{TableName:table,Key:key,ConditionExpression:terms.join(' AND '),ExpressionAttributeNames:names,...(Object.keys(values).length?{ExpressionAttributeValues:values}:{})}};}
 function offlineCheck(table,driverId,live){
  if(live&&(live.isActive===true||live.isSearching===true||live.currentOrderId!=null||(live.activeOrdersCount??0)!==0||['busy','available'].includes(live.status)))fail('VEHICLE_CHANGE_REQUIRES_OFFLINE');
@@ -70,7 +71,7 @@ async function operation(ctx,{driverId,actorId,staff=false,body}){
  if(!p||p.isDeleted||p.deletedAt||p.deletionRequestId)fail('DRIVER_UNAVAILABLE',404);
  if(ctx.authorize)ctx.authorize(p);
  if(!body)return view(p,ctx.now?.()??Date.now(),staff);
- if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['action','expectedVersion','vehicle','vehicleId','decision','reason','expiryDate','noExpiry','documentKind'].includes(k)))fail('VEHICLE_REQUEST_INVALID',400);
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['action','expectedVersion','vehicle','vehicleId','decision','reason','expiryDate','noExpiry','documentKind','expectedDocumentUrl'].includes(k)))fail('VEHICLE_REQUEST_INVALID',400);
  if(body.reason!==undefined&&!text(body.reason,1000))fail('VEHICLE_REVIEW_REASON_REQUIRED',400);
  const r=registry(p),now=ctx.now?.()??Date.now(),at=new Date(now).toISOString(),action=body.action;
  if(body.expectedVersion!==r.version)fail('VEHICLE_VERSION_CONFLICT');
@@ -92,13 +93,16 @@ async function operation(ctx,{driverId,actorId,staff=false,body}){
  if(action==='REVIEW'||action==='REVIEW_DOCUMENT'){
   if(!['APPROVED','REJECTED'].includes(body.decision)||!text(body.reason,1000))fail('VEHICLE_REVIEW_REASON_REQUIRED',400);
   const kind=body.documentKind;
-  if(action==='REVIEW_DOCUMENT'&&!['drivingLicense','nationalId'].includes(kind))fail('DOCUMENT_KIND_INVALID',400);
-  const url=action==='REVIEW'?v.registrationUrl:p[kind+'Url'];if(!owns(url,driverId,bucket))fail('DOCUMENT_OWNERSHIP_INVALID',400);
+  if(kind==='profilePhoto'&&p.vehicleRegistry===undefined)fail('VEHICLE_INITIAL_REVIEW_REQUIRED');
+  if(action==='REVIEW_DOCUMENT'&&!['drivingLicense','nationalId','profilePhoto'].includes(kind))fail('DOCUMENT_KIND_INVALID',400);
+  const url=action==='REVIEW'?v.registrationUrl:documentUrl(p,kind);if(!owns(url,driverId,bucket))fail('DOCUMENT_OWNERSHIP_INVALID',400);
+  if(kind==='profilePhoto'&&(!url.startsWith('s3://'+bucket+'/drivers/'+driverId+'/profile_selfie/')||body.expectedDocumentUrl!==url))fail('PHOTO_PROPOSAL_CHANGED',409);
   if(action==='REVIEW'&&(!validType(v.type)||!text(v.plateNumber)))fail('VEHICLE_DATA_INCOMPLETE',400);
-  const expiry=body.decision==='APPROVED'?expiresAt(body.expiryDate,body.noExpiry,body.reason):null;
+  const expiry=body.decision==='APPROVED'&&kind!=='profilePhoto'?expiresAt(body.expiryDate,body.noExpiry,body.reason):null;
   if(expiry!==null&&Date.parse(expiry)<=now)fail('DOCUMENT_ALREADY_EXPIRED',400);
-  const review={status:body.decision,documentUrl:url,expiresAt:expiry,noExpiry:body.noExpiry===true,reason:body.reason.trim(),reviewedBy:actorId,reviewedAt:at};
+  const review={status:body.decision,documentUrl:url,expiresAt:expiry,noExpiry:kind==='profilePhoto'||body.noExpiry===true,reason:body.reason.trim(),reviewedBy:actorId,reviewedAt:at};
   if(action==='REVIEW')v.review={...review,fingerprint:fingerprint(v)};else personal={...personal,[kind]:review};
+  if(kind==='profilePhoto'&&body.decision==='APPROVED')canonical={approvedProfilePhotoUrl:url};
  }
  if(action==='REVIEW_ACCOUNT'){
   if(!['APPROVED','SUSPENDED','REJECTED'].includes(body.decision)||!text(body.reason,1000))fail('ACCOUNT_REVIEW_INVALID',400);

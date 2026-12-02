@@ -16,14 +16,14 @@ type Row = Record<string, any>;
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const offerReferenceFields = {
   assignment: ['orderId','SK','dispatchJobId','restaurantId','status','currentWaveNumber','expiresAt','assignedDriverId','driverId','deletionRequestId','financialExcludedDriverIds','financialRedispatch','dispatchCycle','dispatchTransition'],
-  driver: ['isActive','driverId','cognitoSub','status','registrationStatus','vehicleType','deletionRequestId','deletedAt','isDeleted','isSuspended','isBanned','vehicleOperational','personalDocumentReview','vehiclePlate','registrationPaperUrl','drivingLicenseUrl','nationalIdUrl','work_region_id','home_region_id'],
+  driver: ['isActive','driverId','cognitoSub','status','registrationStatus','vehicleType','deletionRequestId','deletedAt','isDeleted','isSuspended','isBanned','vehicleOperational','personalDocumentReview','approvedProfilePhotoUrl','vehiclePlate','registrationPaperUrl','drivingLicenseUrl','nationalIdUrl','work_region_id','home_region_id'],
   position: ['driverId','status','isActive','isSearching','lat','lng','locationUpdatedAt','currentOrderId','activeOrdersCount','current_work_region_id'],
   policy: ['pk','sk','version','values'],
   branch: ['businessId','ownerId','cognitoUserId','organizationId','status','deletionRequestId','deletedAt','isDeleted']
 };
 export class DriverOfferContextError extends Error {
   constructor(public readonly code: 'INVALID_DRIVER_OFFER_CONTEXT' | 'DRIVER_OFFER_REFERENCE_UNAVAILABLE' |
-    'DRIVER_OFFER_ASSIGNMENT_UNAVAILABLE' | 'DRIVER_OFFER_DRIVER_UNAVAILABLE' | 'DRIVER_OFFER_POSITION_UNAVAILABLE' |
+    'DRIVER_APPROVED_PHOTO_REQUIRED' | 'DRIVER_OFFER_ASSIGNMENT_UNAVAILABLE' | 'DRIVER_OFFER_DRIVER_UNAVAILABLE' | 'DRIVER_OFFER_POSITION_UNAVAILABLE' |
     'DRIVER_OFFER_BRANCH_UNAVAILABLE' | 'DRIVER_OFFER_POLICY_UNAVAILABLE') {
     super(code); this.name = 'DriverOfferContextError';
   }
@@ -108,6 +108,8 @@ export function createStagingDriverOfferContext(options: {
         !statuses.some(v => ['APPROVED','VERIFIED'].includes(v)) || statuses.some(v => blocked.includes(v)) ||
         driver.deletionRequestId != null || driver.deletedAt != null || (driver.isDeleted !== undefined && driver.isDeleted !== false) ||
         (driver.isSuspended !== undefined && driver.isSuspended !== false) || (driver.isBanned !== undefined && driver.isBanned !== false)) return fail('DRIVER_OFFER_DRIVER_UNAVAILABLE');
+    if(accepting&&process.env.DRIVER_APPROVED_PHOTO_REQUIRED==='true'&&!driver.approvedProfilePhotoUrl)
+      return fail('DRIVER_APPROVED_PHOTO_REQUIRED');
     if(vehicleRegistry.enforce(driver)&&!vehicleRegistry.eligibility(driver,time).eligible)return fail('DRIVER_OFFER_DRIVER_UNAVAILABLE');
     const regionAccess=workRegions.enforced()?await workRegions.create({db,GetCommand,tables:dispatchRegionTables()}).check(driver,position.current_work_region_id,order.snapshot.zoneId,waveNumber===1?0:1,{lat:position.lat,lng:position.lng}):null;
     if(regionAccess&&!regionAccess.allowed)return fail('DRIVER_OFFER_DRIVER_UNAVAILABLE');

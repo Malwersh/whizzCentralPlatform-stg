@@ -8,6 +8,11 @@ async function sendGuardedWavePush({db,getMessaging,now,env,data,allowed,echo}){
  if(production&&env.PUSH_TOKENS_TABLE!=='wizz-production-PushDeviceTokens')return fail();
  async function get(TableName,Key,fields){const names=Object.fromEntries(fields.map((k,i)=>['#p'+i,k]));return (await db.send(new GetCommand({TableName,Key,ConsistentRead:true,ProjectionExpression:Object.keys(names).join(','),ExpressionAttributeNames:names}))).Item;}
   await allowed();
+  try {
+   await require('./driver-inbox').recordOffer(db, env, data, now());
+  } catch (error) {
+   console.warn('DRIVER_INBOX_OFFER_WRITE_FAILED', error.name);
+  }
   let cursor,tokens=[],pages=0;const cursors=new Set();
   do{
    if(++pages>5)return fail();
