@@ -64,6 +64,18 @@ provider:
             - arn:aws:dynamodb:${self:provider.region}:*:table/chat-messages-${self:provider.stage}
             - arn:aws:dynamodb:${self:provider.region}:*:table/chat-messages-${self:provider.stage}/index/*
         - Effect: Allow
+          Action: dynamodb:PutItem
+          Resource: arn:aws:dynamodb:us-east-1:699561669180:table/staging-WalletNotifications
+          Condition:
+            'ForAllValues:StringLike':
+              'dynamodb:LeadingKeys': ['DRIVER_INBOX#*']
+        - Effect: Allow
+          Action: dynamodb:ConditionCheckItem
+          Resource: arn:aws:dynamodb:us-east-1:699561669180:table/staging-AccountDeletion
+          Condition:
+            'ForAllValues:StringLike':
+              'dynamodb:LeadingKeys': ['ACCOUNT_LIFECYCLE#DRIVER#*']
+        - Effect: Allow
           Action:
             - dynamodb:GetItem
             - dynamodb:PutItem
@@ -123,6 +135,9 @@ functions:
           route: $disconnect
   websocketDefault:
     handler: src/handlers/websocket-connections.handler
+    environment:
+      DRIVER_INBOX_TABLE: staging-WalletNotifications
+      SUPPORT_LIFECYCLE_TABLE: staging-AccountDeletion
     timeout: 10
     events:
       - websocket:
@@ -139,6 +154,9 @@ functions:
           route: chat_merchant_connect
   liveChatMessage:
     handler: src/handlers/websocket-connections.handler
+    environment:
+      DRIVER_INBOX_TABLE: staging-WalletNotifications
+      SUPPORT_LIFECYCLE_TABLE: staging-AccountDeletion
     timeout: 12
     events:
       - websocket:

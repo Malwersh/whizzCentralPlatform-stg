@@ -8,20 +8,22 @@ window.WizzDriverReview=(()=>{
  function select(parent,title,options){const label=el('label',title),n=el('select');for(const [value,text] of options){const o=el('option',text);o.value=value;n.append(o);}label.append(n);parent.append(label);return n;}
  function form({card,target,data,api,path,onSaved,isCurrent,accountDecision,refresh}){
   const account=accountDecision!==undefined;
-  const fold=el('details');fold.className='review-decision';fold.append(el('summary',account?accountDecision.label:'مراجعة الوثيقة'));const f=el('form');fold.append(f);card.append(fold);
-  const decision=account?null:select(f,'قرار الوثيقة',[['APPROVED','اعتماد الوثيقة'],['REJECTED','طلب تصحيح']]);
+  const nameChange=target.action==='REVIEW_NAME_CHANGE';
+  const requiresExpiry=!account&&!nameChange&&target.documentKind!=='profilePhoto';
+  const fold=el('details');fold.className='review-decision';fold.append(el('summary',account?accountDecision.label:nameChange?'قرار تغيير الاسم':'مراجعة الوثيقة'));const f=el('form');fold.append(f);card.append(fold);
+  const decision=account?null:select(f,'قرار الوثيقة',[['APPROVED',nameChange?'اعتماد الاسم':'اعتماد الوثيقة'],['REJECTED',nameChange?'رفض الطلب':'طلب تصحيح']]);
   const selectedDecision=()=>accountDecision?.value??decision.value;
   const expiryBox=el('div');f.append(expiryBox);
-  const expiry=account?null:field(expiryBox,'آخر يوم لصلاحية الوثيقة بتوقيت بغداد','date');
-  const noExpiry=account?null:field(expiryBox,'لا يوجد تاريخ انتهاء ظاهر في الوثيقة','checkbox');
+  const expiry=requiresExpiry?field(expiryBox,'آخر يوم لصلاحية الوثيقة بتوقيت بغداد','date'):null;
+  const noExpiry=requiresExpiry?field(expiryBox,'لا يوجد تاريخ انتهاء ظاهر في الوثيقة','checkbox'):null;
   if(expiry)noExpiry.onchange=()=>{expiry.disabled=noExpiry.checked;expiry.required=!noExpiry.checked;};
   const reasonLabel=el('label','سبب القرار'),reason=el('textarea');reason.rows=3;reason.maxLength=1000;reason.required=true;reasonLabel.append(reason);f.append(reasonLabel);
-  const result=el('p');result.role='alert';f.append(result);const submit=el('button',account?accountDecision.label:'حفظ قرار الوثيقة');submit.type='submit';f.append(submit);
-  const update=()=>{expiryBox.hidden=account||selectedDecision()!=='APPROVED';if(expiry)expiry.required=selectedDecision()==='APPROVED'&&!noExpiry.checked;};if(decision)decision.onchange=update;update();
+  const result=el('p');result.role='alert';f.append(result);const submit=el('button',account?accountDecision.label:nameChange?'حفظ قرار الاسم':'حفظ قرار الوثيقة');submit.type='submit';f.append(submit);
+  const update=()=>{expiryBox.hidden=!requiresExpiry||selectedDecision()!=='APPROVED';if(expiry)expiry.required=selectedDecision()==='APPROVED'&&!noExpiry.checked;};if(decision)decision.onchange=update;update();
   let busy=false;
   f.onsubmit=async e=>{e.preventDefault();if(busy||!isCurrent())return;if(!reason.value.trim()){result.textContent='اكتب سبب القرار.';return;}if(!f.reportValidity())return;
    busy=true;const controls=[...f.querySelectorAll('input,textarea,select,button')];controls.forEach(n=>n.disabled=true);result.textContent='جارٍ تسجيل القرار…';
-   try{const body={...target,expectedVersion:data.version,decision:selectedDecision(),reason:reason.value.trim(),...(!account&&selectedDecision()==='APPROVED'?{expiryDate:noExpiry.checked?null:expiry.value,noExpiry:noExpiry.checked}:{})};const next=await api(path,body);if(isCurrent())onSaved(next,target.action,body.decision);}
+   try{const body={...target,expectedVersion:data.version,decision:selectedDecision(),reason:reason.value.trim(),...(requiresExpiry&&selectedDecision()==='APPROVED'?{expiryDate:noExpiry.checked?null:expiry.value,noExpiry:noExpiry.checked}:{})};const next=await api(path,body);if(isCurrent())onSaved(next,target.action,body.decision);}
    catch(error){if(!isCurrent())return;result.textContent=errorLabels[error.code]||error.message||'تعذر تأكيد القرار. حدّث الملف للتحقق من النتيجة.';
     // A timeout may follow a committed transaction. Never retry a decision
     // automatically or reuse its stale expectedVersion after an uncertain result.
@@ -42,7 +44,7 @@ window.WizzDriverReview=(()=>{
    catch(error){if(!isCurrent())return;result.textContent=(errorLabels[error.code]||'تعذر تأكيد تهيئة السجل.')+' حدّث ملف السائق للتحقق قبل إعادة المحاولة.';button.textContent='حدّث الملف قبل إعادة المحاولة';}
   };
  }
- const documentNames={drivingLicense:'إجازة السوق / رخصة القيادة',nationalId:'البطاقة الوطنية'};
+ const documentNames={drivingLicense:'إجازة السوق / رخصة القيادة',nationalId:'البطاقة الوطنية',profilePhoto:'الصورة الشخصية'};
  const accountLabels={APPROVED:'معتمد',VERIFIED:'معتمد',ACTIVE:'معتمد',SUSPENDED:'معلّق',BANNED:'محظور',REJECTED:'مرفوض',PENDING_PROFILE:'الملف غير مكتمل',PENDING_DOCS:'بانتظار الوثائق',PENDING_REVIEW:'بانتظار المراجعة'};
  const eligibilityNotes={
   ACTIVE_VEHICLE_NOT_APPROVED:'على السائق اختيار مركبة معتمدة للعمل من تطبيقه.',
@@ -102,7 +104,48 @@ window.WizzDriverReview=(()=>{
    const card=documentRow(row.driverId,documentNames[doc.kind],doc.status,doc.uploaded,{kind:doc.kind});
    if(doc.review?.reason)card.append(el('p','سبب آخر قرار · '+doc.review.reason));
    documentCards.append(card);
-   if(enabled&&data.initialized&&doc.uploaded)form({card,target:{action:'REVIEW_DOCUMENT',documentKind:doc.kind},...formContext});
+   if(enabled&&data.initialized&&doc.uploaded)form({card,target:{action:'REVIEW_DOCUMENT',documentKind:doc.kind,...(doc.kind==='profilePhoto'?{expectedDocumentUrl:doc.url}:{})},...formContext});
+  }
+  const proposal=data.nameChangeRequest;
+  if(proposal){
+   const card=el('section');card.className='review-summary';
+   card.append(el('h3','طلب تغيير اسم السائق'),
+    el('p','الاسم المعتمد · '+(data.profile?.name||row.name||'')),
+    el('p','الاسم المقترح · '+proposal.proposedName));
+   if(proposal.reason)card.append(el('p','سبب القرار · '+proposal.reason));
+   root.append(card);
+   if(proposal.status==='PENDING_REVIEW'){
+    const open=el('button','تجهيز رابط إثبات الاسم');
+    open.type='button';card.append(open);
+    const feedback=el('p');feedback.role='status';card.append(feedback);
+    open.onclick=async()=>{
+     open.disabled=true;
+     try{
+      const query=new URLSearchParams({kind:'nameChangeEvidence',requestId:proposal.id});
+      const proof=await api(path.replace(/vehicles$/,'documents/view')+'?'+query);
+      if(!isCurrent())return;
+      const url=new URL(proof.url);
+      if(url.protocol!=='https:'||!url.hostname.endsWith('.amazonaws.com'))throw Error();
+      const link=el('a','فتح البطاقة الوطنية');
+      link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';
+      open.replaceWith(link);
+      setTimeout(()=>{link.removeAttribute('href');link.textContent='انتهت صلاحية الرابط. حدّث الملف.';},proof.expiresIn*1000);
+      if(enabled)link.addEventListener('click',()=>{
+       if(!link.hasAttribute('href'))return;
+       const decisionForm=el('div');
+       card.append(decisionForm);
+       form({card:decisionForm,target:{action:'REVIEW_NAME_CHANGE',documentKind:'nameChangeEvidence',
+        requestId:proposal.id,evidenceVersion:proof.evidenceVersion},
+        ...formContext,onSaved:refresh});
+       decisionForm.querySelector('details').open=true;
+      },{once:true});
+     }catch(error){
+      if(isCurrent()){feedback.textContent=errorLabels[error.code]||'تعذّر تجهيز رابط الإثبات.';open.disabled=false;}
+     }
+    };
+   }else{
+    card.append(el('p',proposal.status==='APPROVED'?'تم اعتماد الطلب.':'تم رفض الطلب.'));
+   }
   }
   const vehicles=el('section');vehicles.className='review-group';
   vehicles.append(el('h2','٢. المركبات وسنوياتها'));root.append(vehicles);

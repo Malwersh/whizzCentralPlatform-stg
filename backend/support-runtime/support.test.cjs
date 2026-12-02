@@ -210,3 +210,27 @@ test('a customer deletion lock acquired during upload authorization prevents the
     assert.equal(f.store.images.size,0);
     assert.equal(objectWrites,0);
 });
+
+test('inbox stores one private driver support notice and respects account deletion',async()=>{
+    const f=fixture();
+    const staff=await f.identity.createTicket({headers:{Authorization:'Bearer staff-access'}});
+    await f.call('staff','$connect',null,{queryStringParameters:{userType:'agent',ticket:staff.ticket}});
+    await f.call('driver','$connect',null,{headers:{Authorization:'Bearer driver-alpha'},queryStringParameters:{userType:'driver'}});
+    const sessionId='driver-reply';
+    await f.call('driver','$default',{type:'chat_driver_connect',sessionId});
+    const frame={type:'chat_message',sessionId,messageText:'نص خاص',clientMessageId:'driver-receipt'};
+    assert.equal((await f.call('staff','$default',frame)).statusCode,200);
+    assert.equal((await f.call('staff','$default',frame)).statusCode,200);
+    assert.equal(f.store.notices.size,1);
+    const [notice]=f.store.notices.values();
+    assert.equal(notice.type,'support_reply');
+    assert.equal(notice.recipientApp,'driver');
+    assert.equal(notice.driverId,'driver-alpha');
+    assert.equal(notice.deliveryStatus,'STORED');
+    assert.ok(!JSON.stringify(notice).includes('نص خاص'));
+    f.put('lifecycle',{pk:'ACCOUNT_LIFECYCLE#DRIVER#driver-alpha',sk:'META'},{pk:'lock'});
+    await f.call('staff','$default',{...frame,clientMessageId:'second'});
+    assert.equal(f.sent.at(-1).type,'error');
+    assert.equal(f.store.messages.size,1);
+    assert.equal(f.store.notices.size,1);
+});

@@ -1,5 +1,6 @@
+const {canShowDriverPhoto,createDriverPhotoSigner} = require('../../shared/driver-order-photo');
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { CognitoIdentityProviderClient, AdminGetUserCommand } from '@aws-sdk/client-cognito-identity-provider';
 import { checkoutTables } from './checkoutTables';
 import { createFinanceRollout } from './financeRollout';
@@ -147,14 +148,14 @@ const inactive = ['expired','cancelled','canceled_by_user','canceled_by_store','
 const finished = ['delivered','completed','returned'];
 const listFields = [
   'orderId','orderNumber','businessId','storeId','userId','customerId','customerName','customerPhone','customerAddress',
-  'deliveryAddress','deliveryInstructions','items','pricing','totalAmount','deliveryFee','status','paymentMethod','createdAt',
+  'deliveryAddress','items','pricing','totalAmount','deliveryFee','status','paymentMethod','createdAt',
   'updatedAt','estimatedReadyAt','estimatedPreparationTime','merchantAcceptanceDeadlineAt','notes','cancelReason',
   'driverId','driverName','driverPhone','driverAssignedAt','vehicleType','vehiclePlate',
   'driverReplacementSearch','driverSearchUnavailable',
 ];
 const deviceListFields = [
   'orderId','orderNumber','businessId','storeId','status','createdAt','merchantAcceptanceDeadlineAt','items','totalAmount',
-  'deliveryFee','paymentMethod','estimatedPreparationTime','estimatedReadyAt','notes','deliveryInstructions','driverName','driverPhone',
+  'deliveryFee','paymentMethod','estimatedPreparationTime','estimatedReadyAt','notes','driverName','driverPhone',
 ];
 const receptionFields = ['orderId','status','createdAt'];
 
@@ -212,11 +213,13 @@ export function createProductionMerchantOrderResponses(options: {
   db: Database;
   authenticate?: (event: Row) => Promise<Identity>;
   authorizeDevice?: AuthorizeDevice;
+  signPhoto?: (driverId: string, driver: Row | undefined) => Promise<string | undefined>;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
 }) {
   const { db, authenticate, authorizeDevice, env = process.env, now } = options;
   if (Boolean(authenticate) === Boolean(authorizeDevice)) throw Error('MERCHANT_ORDER_AUTHORITY_REQUIRED');
+  const signPhoto = options.signPhoto ?? createDriverPhotoSigner('wizz-production-driver-documents-746727375268-us-east-1');
   const prefix = authorizeDevice ? '/branch-device' : '';
   return async (event: Row) => {
     const list = event?.resource === prefix + listPath && event.httpMethod === 'GET';
@@ -242,6 +245,30 @@ export function createProductionMerchantOrderResponses(options: {
         };
         const device = await check();
         const orders = await listOrders(db,tables,branchId,device?.receptionOnly ? 'pending' : status,device);
+        if (!device) {
+          const driverPhotos = new Map<string, Promise<void>>();
+          for (const order of orders.filter(canShowDriverPhoto)) {
+            if (!driverPhotos.has(order.driverId)) {
+              driverPhotos.set(order.driverId, (async () => {
+                try {
+                  const driver = (await db.send(new GetCommand({
+                    TableName: 'wizz-production-Drivers', Key: {driverId: order.driverId},
+                    ConsistentRead: true,
+                    ProjectionExpression: 'approvedProfilePhotoUrl,deletionRequestId,deletedAt,isDeleted,#name',
+                    ExpressionAttributeNames: {'#name':'name'},
+                  }))).Item;
+                  const photo = await signPhoto(order.driverId, driver);
+                  for (const view of orders) {
+                    if (view.driverId !== order.driverId || !canShowDriverPhoto(view)) continue;
+                    view.driverPhotoUrl = photo;
+                    view.driverName ??= driver?.name;
+                  }
+                } catch { /* Photo lookup is optional for reading the order. */ }
+              })());
+            }
+          }
+          await Promise.all(driverPhotos.values());
+        }
         const after = await check();
         if (device && after?.scopeHash !== device.scopeHash) return failure(401,'SESSION_REVOKED');
         return reply(200,{success:true,orders,count:orders.length});

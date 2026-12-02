@@ -111,3 +111,50 @@ test('driver account tracking exposes only status and blocker codes to scoped st
  race.deletion=f.deletion;race.race=true;
  assert.equal((await race.run(event)).statusCode,404);
 });
+
+test('photo review rejects a stale selection and preserves the approved image on rejection',async()=>{
+ const f=fixture(true),vehicles=require('./driver-vehicles-308');
+ f.profile.vehicleRegistry=vehicles.initialRegistry(f.profile);
+ f.profile.vehicleRegistry.version=1;
+ const base=f.profile.drivingLicenseUrl.replace('license.pdf','profile_selfie/');
+ f.profile.approvedProfilePhotoUrl=base+'old.jpg';
+ f.profile.pendingProfilePhotoUrl=base+'new.jpg';
+ const body={action:'REVIEW_DOCUMENT',documentKind:'profilePhoto',decision:'APPROVED',
+  reason:'راجعت الصورة',expectedVersion:f.profile.vehicleRegistry.version,expectedDocumentUrl:base+'old.jpg'};
+ assert.equal((await f.run(f.event(body))).statusCode,409);
+ assert.equal(f.writes.length,0);
+ body.expectedDocumentUrl=f.profile.pendingProfilePhotoUrl;
+ const approved=await f.run(f.event(body));
+ assert.equal(approved.statusCode,200,approved.body);
+ const values=index=>f.writes[index].TransactItems.find(x=>x.Update).Update.ExpressionAttributeValues;
+ assert.equal(values(0)[':capprovedProfilePhotoUrl'],body.expectedDocumentUrl);
+ const rejected=await f.run(f.event({...body,decision:'REJECTED'}));
+ assert.equal(rejected.statusCode,200,rejected.body);
+ assert.ok(!Object.hasOwn(values(1),':capprovedProfilePhotoUrl'));
+});
+
+test('staff name review uses the requested evidence version and changes the name only on approval', async () => {
+ for (const decision of ['APPROVED','REJECTED']) {
+  const f=fixture(true);
+  f.profile.name='الاسم المعتمد';
+  f.profile.nameChangeRequest={id:sub,status:'PENDING_REVIEW',proposedName:'الاسم الجديد',
+   evidenceUrl:f.profile.drivingLicenseUrl.replace('license.pdf','name_change_evidence/request.pdf')};
+  const view=f.event();
+  view.path=view.path.replace('/vehicles','/documents/view');
+  view.queryStringParameters={kind:'nameChangeEvidence',requestId:sub};
+  const proof=await f.run(view);
+  assert.equal(proof.statusCode,200,proof.body);
+  const {evidenceVersion}=JSON.parse(proof.body);
+  const body={action:'REVIEW_NAME_CHANGE',requestId:sub,decision,reason:'تمت مراجعة البطاقة الوطنية',evidenceVersion};
+  assert.equal((await f.run(f.event({...body,evidenceVersion:'stale'}))).statusCode,409);
+  assert.equal(f.writes.length,1);
+  const result=await f.run(f.event(body));
+  assert.equal(result.statusCode,200,result.body);
+  const ops=f.writes[1].TransactItems;
+  const update=ops.find(op=>op.Update).Update;
+  assert.equal(update.ExpressionAttributeValues[':request'].status,decision);
+  assert.equal(update.ExpressionAttributeValues[':name'],decision==='APPROVED'?'الاسم الجديد':undefined);
+  assert.ok(ops.some(op=>op.ConditionCheck?.TableName==='wizz-production-AccountDeletion'));
+  assert.ok(!JSON.stringify(ops.find(op=>op.Put)).includes('request.pdf'));
+ }
+});

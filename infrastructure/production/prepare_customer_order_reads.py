@@ -16,7 +16,7 @@ def package(output):
     entry = subprocess.check_output([
         str(REPO / 'backend/wallet-service/node_modules/.bin/esbuild'),
         'src/production/customer-order-reads.js', '--bundle', '--platform=node', '--target=node22',
-        '--format=cjs', '--log-level=error', '--external:@aws-sdk/*',
+        '--format=cjs', '--log-level=error', '--external:@aws-sdk/client-*', '--external:@aws-sdk/lib-dynamodb',
     ], cwd=CUSTOMER)
     with ZipFile(output, 'w') as archive:
         archive.writestr(ZipInfo('index.js', (2026, 1, 1, 0, 0, 0)), entry, compress_type=ZIP_DEFLATED)
@@ -42,8 +42,9 @@ def build():
         allow('dynamodb:GetItem', table('Orders'), leading('ORDER#*')),
         allow('dynamodb:Query', table('Orders/index/GSI_User')),
         allow('dynamodb:GetItem', table('Customers')),
+        allow('s3:GetObject', sub('arn:${AWS::Partition}:s3:::wizz-production-driver-documents-746727375268-us-east-1/drivers/*/profile_selfie/*')),
         allow('dynamodb:GetItem', table('Drivers'), {
-            'ForAllValues:StringEquals': {'dynamodb:Attributes': ['driverId', 'name', 'vehicleType', 'licenseNumber']},
+            'ForAllValues:StringEquals': {'dynamodb:Attributes': ['driverId', 'name', 'vehicleType', 'licenseNumber','approvedProfilePhotoUrl','deletionRequestId','deletedAt','isDeleted']},
             'Null': {'dynamodb:Attributes': 'false'},
         }),
     ]
