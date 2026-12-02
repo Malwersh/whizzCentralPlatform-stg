@@ -1,0 +1,19 @@
+{
+  "accountId": "746727375268",
+  "artifactSha256": "0f1049e3658df8838e7a427387216f65f4d207d7efc2ff72aea602014e71bff0",
+  "artifactVersion": "CrzFT0HYW3J.JBfxcEFjYS8JqP4aoCqU",
+  "changeSetId": "arn:aws:cloudformation:us-east-1:746727375268:changeSet/merchant-personal-profile-20261117/450e53b2-5bfc-4f0c-9d4f-6c10ae39cb53",
+  "status": "DEPLOYED_VERIFIED_DISABLED",
+  "testsPassed": 31,
+  "activation": false,
+  "apiUrl": "https://z6arovog63.execute-api.us-east-1.amazonaws.com/production",
+  "stackStatus": "CREATE_COMPLETE",
+  "anonymousChecks": {
+    "GET": 401,
+    "POST": 401
+  },
+  "disabledRuntimeStatus": 503,
+  "codeHashVerified": true,
+  "usersCreated": 0,
+  "businessDataCopied": false
+}

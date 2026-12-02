@@ -1,0 +1,17 @@
+<section id="admin-wallet-transfers" aria-labelledby="admin-wallet-transfers-title">
+  <header><h2 id="admin-wallet-transfers-title">تحويلات محفظة المنصة</h2><button id="admin-transfers-load" type="button">عرض سجل التحويلات</button></header>
+  <p id="admin-transfer-availability" role="status"></p>
+  <form id="admin-transfer-form" hidden>
+    <label for="admin-transfer-recipient">مرجع محفظة المستلم</label>
+    <input id="admin-transfer-recipient" required maxlength="116" dir="ltr" autocomplete="off">
+    <label for="admin-transfer-amount">المبلغ بالدينار العراقي</label>
+    <input id="admin-transfer-amount" type="number" min="1" step="1" required>
+    <label for="admin-transfer-reason">سبب التحويل</label>
+    <input id="admin-transfer-reason" required maxlength="250">
+    <button type="submit">إرسال طلب التحويل</button>
+  </form>
+  <p id="admin-transfer-action-status" role="status" aria-live="polite"></p>
+  <p id="admin-transfers-status" role="status" aria-live="polite"></p>
+  <div id="admin-transfers-table" style="overflow-x:auto" hidden><table><thead><tr><th>المستلم</th><th>المبلغ</th><th>الحالة</th><th>المرجع</th><th>الإجراء</th></tr></thead><tbody id="admin-transfers-rows"></tbody></table></div>
+  <button id="admin-transfers-more" type="button" hidden>تحميل المزيد</button>
+</section>

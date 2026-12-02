@@ -1,0 +1,29 @@
+{
+  "accountId": "746727375268",
+  "status": "DEPLOYED_DISABLED_VERIFIED",
+  "apiUrl": "https://1sn78mol4f.execute-api.us-east-1.amazonaws.com/production",
+  "functions": {
+    "wizz-production-merchant-enrollment": {
+      "hashMatches": true,
+      "enabled": false
+    },
+    "wizz-production-merchant-phone-challenge": {
+      "hashMatches": true,
+      "enabled": false
+    }
+  },
+  "httpDisabledChecks": {
+    "legal": 503,
+    "send": 503,
+    "verify": 503
+  },
+  "directInvocationDisabled": true,
+  "customerDriverOtpRemainDisabled": true,
+  "accountsCreated": false,
+  "messagesSent": false,
+  "stagingModified": false,
+  "liveOtpRegistrationTested": false,
+  "localPhoneTests": 65,
+  "localMerchantInfrastructureTests": 9,
+  "localPhoneInfrastructureTests": 5
+}
