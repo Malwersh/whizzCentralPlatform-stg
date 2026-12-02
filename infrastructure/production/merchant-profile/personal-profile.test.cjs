@@ -15,6 +15,19 @@ function setup(){let saved,closing=false,conflict=false;const calls=[];
  return {run,event,input,calls,setClosing:()=>closing=true,setConflict:()=>conflict=true};}
 test('creates consent-pinned personal profile without branch or wallet writes',async()=>{const s=setup(),r=await s.run(s.event);assert.equal(r.profile.phoneNumber,'+9647800868280');const tx=s.calls.find(x=>x.TransactItems).TransactItems;assert.equal(tx.length,3);assert.equal(tx[0].ConditionCheck.TableName,'wizz-production-PlatformStaff');assert.equal(tx[1].ConditionCheck.TableName,'wizz-production-AccountDeletion');assert.equal(tx[2].Put.ConditionExpression,'attribute_not_exists(pk)');assert.equal(r.profile.legalAcceptance.documentSnapshot.audience,'MERCHANT');assert.ok(!s.calls.some(x=>JSON.stringify(x).match(/staging|Wallets|APPROVED/)));});
 test('retry preserves original profile without another write',async()=>{const s=setup(),a=await s.run(s.event),b=await s.run(s.event);assert.deepEqual(a,b);assert.equal(s.calls.filter(x=>x.TransactItems).length,1);});
+test('verified existing identity can register as owner with pinned consent and a version fence',async()=>{
+ const s=setup(),original=(await s.run(s.event)).profile;
+ const event={...s.event,body:JSON.stringify({...s.input,registrationRole:'owner'})};
+ const {profile}=await s.run(event);
+ assert.equal(profile.subjectId,original.subjectId);
+ assert.equal(profile.phoneNumber,original.phoneNumber);
+ assert.equal(profile.version,2);
+ assert.ok(profile.ownerEnrollment.completedAt);
+ assert.deepEqual(profile.ownerEnrollment.legalAcceptance,s.input.legalAcceptance);
+ assert.match(s.calls.filter(op=>op.TransactItems).at(-1).TransactItems[2].Put.ConditionExpression,/attribute_not_exists\(ownerEnrollment\)/);
+ assert.deepEqual((await s.run(event)).profile,profile);
+ assert.equal(s.calls.filter(op=>op.TransactItems).length,2);
+});
 test('closing account cannot create profile',async()=>{const s=setup();s.setClosing();await assert.rejects(s.run(s.event),{code:'ACCOUNT_CLOSING'});assert.ok(!s.calls.some(x=>x.TransactItems));});
 test('rejects stale consent',async()=>{const s=setup();s.input.legalAcceptance.revision=2;s.event.body=JSON.stringify(s.input);await assert.rejects(s.run(s.event),{code:'LEGAL_VERSION_CHANGED'});});
 test('rejects approval or branch fields',async()=>{const s=setup();s.event.body=JSON.stringify({...s.input,status:'APPROVED'});await assert.rejects(s.run(s.event),{code:'ACKNOWLEDGEMENT_REQUIRED'});});

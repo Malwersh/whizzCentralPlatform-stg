@@ -21,3 +21,13 @@ test('registered phone returns a conflict without login credentials', async () =
   assert.equal(JSON.parse(response.body).code, 'PHONE_ALREADY_REGISTERED');
   assert.doesNotMatch(response.body, /username|loginProof/);
 });
+test('role verification returns only eligibility and never invokes SMS enrollment', async () => {
+  const roles={hasIdentity:true,owner:false,employee:true,invitation:false};
+  const h=createHttpHandler({env,initialize:async()=>({entryRoles:async phone=>{
+    assert.equal(phone,'07800000000');
+    return roles;
+  }})});
+  const response=await h(event('/send',{phone:'07800000000',action:'entry_roles'}),context);
+  assert.equal(response.statusCode,200);
+  assert.deepEqual(JSON.parse(response.body),{roles});
+});

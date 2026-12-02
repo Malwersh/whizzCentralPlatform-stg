@@ -3,8 +3,27 @@ import hashlib,json,zipfile,io
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 
+def role_files():
+ files={name:(ROOT/name).read_bytes() for name in ('merchant-entry-roles.cjs','merchant_login_roles.js')}
+ source=ROOT.parents[2]/'whizzMerchants-stg/backend/functions/auth/merchant_login_roles.js'
+ if source.is_file() and source.read_bytes()!=files['merchant_login_roles.js']:
+  raise ValueError('Merchant login role source differs across repositories')
+ return files
+
+def role_read_permissions(table):
+ return [
+  {'Effect':'Allow','Action':['dynamodb:GetItem','dynamodb:Query'],'Resource':table('MerchantPlatform'),
+   'Condition':{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['PERSON#*','STAFF_PHONE#*','BRANCH#*']}}},
+  {'Effect':'Allow','Action':['dynamodb:GetItem'],'Resource':table('AccountDeletion'),
+   'Condition':{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['ACCOUNT_LIFECYCLE#MERCHANT#*','BUSINESS_LIFECYCLE#MERCHANT#*']}}},
+  {'Effect':'Allow','Action':['dynamodb:GetItem'],'Resource':table('Merchants')},
+  {'Effect':'Allow','Action':['dynamodb:Query'],'Resource':table('Merchants/index/ownerId-index')},
+ ]
+
 def package():
  files={n:(ROOT/'merchant-profile'/n).read_bytes() for n in ['index.cjs','authenticate.cjs','personal-profile.cjs']}
+ files={n:b.replace(b'../merchant-entry-roles.cjs',b'./merchant-entry-roles.cjs') for n,b in files.items()}
+ files.update(role_files())
  files['personal-profile.cjs']=files['personal-profile.cjs'].replace(b"../../../backend/shared/customer-legal-contract-344",b"./customer-legal-contract-344")
  for n in ['customer-legal-contract-344.js','customer-legal-defaults-344.json','driver-legal-defaults-344.json','merchant-legal-defaults-344.json']:
   files[n]=(ROOT.parents[1]/'backend/shared'/n).read_bytes()
@@ -27,6 +46,7 @@ def build():
  {'Effect':'Allow','Action':['dynamodb:GetItem','dynamodb:PutItem'],'Resource':table('MerchantPlatform'),'Condition':{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['PERSON#*']}}},
  {'Effect':'Allow','Action':['dynamodb:GetItem','dynamodb:ConditionCheckItem'],'Resource':table('AccountDeletion'),'Condition':{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['ACCOUNT_LIFECYCLE#MERCHANT#*']}}},
  {'Effect':'Allow','Action':['dynamodb:GetItem','dynamodb:ConditionCheckItem'],'Resource':table('PlatformStaff'),'Condition':{'ForAllValues:StringEquals':{'dynamodb:LeadingKeys':['OPERATIONAL_SETTINGS#MERCHANT_LEGAL']}}}]
+ statements.extend(role_read_permissions(table))
  r={};t['Resources']=r
  def add(n,kind,p):r[n]={'Type':kind,'Condition':'IsProductionAccount','Properties':p}
  add('LogGroup','AWS::Logs::LogGroup',{'LogGroupName':log,'RetentionInDays':90});r['LogGroup'].update(DeletionPolicy='Retain',UpdateReplacePolicy='Retain')
