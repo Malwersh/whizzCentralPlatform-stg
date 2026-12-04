@@ -7,10 +7,10 @@ function fixture(keyVersion){
  if(keyVersion!==undefined)body.dispatchKeyVersion=keyVersion;
  const data=pinnedWavePushData(body,at),digest='a'.repeat(64);body.dispatchMessageDigest=digest;
  const offer={orderId:'order1',SK:require('../../src/utils/dispatch-cycle-keys').dispatchOfferSK({id:'cycle1',engine:'LEGACY',...(keyVersion===2?{keyVersion:2}:{})},'driver-record',1),...(keyVersion===2?{dispatchKeyVersion:2}:{}),offerId:'offer1',driverId:'driver-record',driverSubjectId:'driver-sub',dispatchCycleId:'cycle1',legacySourceVersion:1,responseStatus:'pending',isWinner:false,expiresAt:body.expiresAt,deliveryAck:{schemaVersion:1,messageDigest:digest,pushDigest:pinnedWavePushDigest(data)}};
- const profile={driverId:'driver-record',cognitoSub:'driver-sub',status:'APPROVED'},token={token:'token1',subjectId:'driver-sub',app:'driver',env:'staging',ttl:Math.floor(at/1000)+600};
+ const profile={driverId:'driver-record',cognitoSub:'driver-sub',status:'APPROVED'},token={token:'token1',deviceId:'offer-00000000-0000-4000-8000-000000000001',subjectId:'driver-sub',app:'driver',env:'staging',ttl:Math.floor(at/1000)+600};
  const calls=[],sent=[],env={...require('../../wallet-service/test/helpers/finance-rollout-fixture.cjs').scopeEnv({orders:[{orderId:'order1',branchId:'branch1',customerSubjectId:'customer'}],drivers:[{driverId:'driver-record',subjectId:'driver-sub'}]}),STAGE:'staging',AWS_REGION:'us-east-1',PINNED_DISPATCH_ACCOUNT_ID:'699561669180',PINNED_LEGACY_PUSH_MODE:'REQUIRED',PUSH_TOKENS_TABLE:'WizzCentral_PushDeviceTokens_staging'};
- const f={body,data,offer,profile,token,calls,sent,env,time:at,closed:false,job:{orderId:'order1',SK:'METADATA',status:'searching',dispatchCycle:{id:'cycle1',engine:'LEGACY',...(keyVersion===2?{keyVersion:2}:{})}},tokenMissing:false,pages:0,beforeRead:()=>{},query:()=>({Items:[token]}),provider:()=>({successCount:1})};
- const db={async send(c){const q=c.input;calls.push(q);f.beforeRead(q);if(c.constructor.name==='QueryCommand'){f.pages++;return f.query(q);}assert.equal(c.constructor.name,'GetCommand');assert.equal(q.ConsistentRead,true);const row=q.TableName==='WizzOrders'?{PK:'ORDER#order1',SK:'META',orderId:'order1',storeId:'branch1',userSub:'customer',financeRollout:require('../../wallet-service/test/helpers/finance-rollout-fixture.cjs').scopePin(env,'order1')}:q.TableName==='WizzDispatchJobs_staging'?f.job:q.TableName==='WaveOffers_staging'?q.Key.SK===offer.SK?offer:undefined:q.TableName==='WhizzDrivers_staging'?profile:q.TableName==='staging-AccountDeletion'?f.closed?{pk:q.Key.pk}:undefined:q.TableName===env.PUSH_TOKENS_TABLE&&!f.tokenMissing?token:undefined;return {Item:row&&structuredClone(row)};}};
+ const f={body,data,offer,profile,token,calls,sent,env,time:at,closed:false,orderStatus:'ready_for_pickup',cancellation:undefined,live:{status:'available',isActive:true,isSearching:true,searchPushDeviceId:token.deviceId},job:{orderId:'order1',SK:'METADATA',status:'searching',dispatchCycle:{id:'cycle1',engine:'LEGACY',...(keyVersion===2?{keyVersion:2}:{})}},tokenMissing:false,pages:0,beforeRead:()=>{},query:()=>({Items:[token]}),provider:()=>({successCount:1})};
+ const db={async send(c){const q=c.input;calls.push(q);f.beforeRead(q);if(c.constructor.name==='QueryCommand'){f.pages++;return f.query(q);}assert.equal(c.constructor.name,'GetCommand');assert.equal(q.ConsistentRead,true);const row=q.TableName==='WizzOrders'?{PK:'ORDER#order1',SK:'META',status:f.orderStatus,exceptionCancellation:f.cancellation,orderId:'order1',storeId:'branch1',userSub:'customer',financeRollout:require('../../wallet-service/test/helpers/finance-rollout-fixture.cjs').scopePin(env,'order1')}:q.TableName==='WizzDispatchJobs_staging'?f.job:q.TableName==='WizzDriverLiveState_staging'?f.live:q.TableName==='WaveOffers_staging'?q.Key.SK===offer.SK?offer:undefined:q.TableName==='WhizzDrivers_staging'?profile:q.TableName==='staging-AccountDeletion'?f.closed?{pk:q.Key.pk}:undefined:q.TableName===env.PUSH_TOKENS_TABLE&&!f.tokenMissing?token:undefined;return {Item:row&&structuredClone(row)};}};
  f.run=()=>createPinnedWavePushHandler({db,env,now:()=>f.time,getMessaging:async()=>({sendEachForMulticast:async m=>{sent.push(m);return f.provider();}})})(body);return f;
 }
 test('pinned push preserves explicit units, cash tip, zero fee, cycle and recipient without leaking token failures',async()=>{
@@ -20,7 +20,7 @@ test('versioned notification mode is closed by default and outside the exact Sta
  for(const change of [e=>delete e.PINNED_LEGACY_PUSH_MODE,e=>e.PINNED_LEGACY_PUSH_MODE='OFF',e=>e.STAGE='production',e=>e.PINNED_DISPATCH_ACCOUNT_ID='other',e=>e.AWS_REGION='other']){const f=fixture();change(f.env);assert.equal((await f.run()).statusCode,503);assert.equal(f.calls.length,0);assert.equal(f.sent.length,0);}
 });
 test('accepted, expired, foreign, tampered or deleting offers cannot reach Firebase',async()=>{
- for(const change of [f=>f.offer.responseStatus='accepted',f=>f.offer.isWinner=true,f=>f.offer.dispatchCycleId='another',f=>f.offer.driverSubjectId='another',f=>f.profile.cognitoSub='another',f=>f.profile.isBanned=true,f=>f.closed=true,f=>f.time=at+90000,f=>f.body.tip=0,f=>f.offer.deliveryAck.messageDigest='wrong']){const f=fixture();change(f);await assert.rejects(f.run());assert.equal(f.sent.length,0);}
+ for(const change of [f=>f.cancellation={state:'REQUESTED'},f=>f.offer.responseStatus='accepted',f=>f.offer.isWinner=true,f=>f.offer.dispatchCycleId='another',f=>f.offer.driverSubjectId='another',f=>f.profile.cognitoSub='another',f=>f.profile.isBanned=true,f=>f.closed=true,f=>f.time=at+90000,f=>f.body.tip=0,f=>f.offer.deliveryAck.messageDigest='wrong']){const f=fixture();change(f);await assert.rejects(f.run());assert.equal(f.sent.length,0);}
 });
 test('token index pagination, app ownership and strong rehydration prevent sending to removed or reassigned tokens',async()=>{
  const f=fixture();f.query=()=>f.pages===1?{Items:[],LastEvaluatedKey:{token:'cursor'}}:{Items:[f.token,{...f.token,token:'user-token',app:'user'}]};await f.run();assert.equal(f.pages,2);assert.deepEqual(f.sent[0].tokens,['token1']);
@@ -38,7 +38,7 @@ test('incomplete or looping token inventory fails closed without a partial multi
 test('unknown unit/extra metadata and overflowing FCM envelope are refused without truncation',async()=>{
  for(const change of [f=>f.body.moneyUnit='MINOR',f=>f.body.metadata={phone:'PRIVATE'},f=>f.body.restaurantAddress='ع'.repeat(1000)]){const f=fixture();change(f);await assert.rejects(f.run());assert.equal(f.sent.length,0);}
 });
-test('existing internal-key HTTP handler preserves legacy route and never falls back for versioned input',async()=>{
+test('existing internal-key HTTP handler rejects unguarded offers and never falls back for versioned input',async()=>{
  const calls=[],exports={},modules={
   '@aws-sdk/client-dynamodb':{DynamoDBClient:class{}},'@aws-sdk/lib-dynamodb':{DynamoDBDocumentClient:{from:()=>({send:async()=>{calls.push('query');return {Items:[]};}})},QueryCommand:class{}},
   '../utils/firebase':{getMessaging:async()=>{throw Error('unexpected');}},'../utils/http':require('../../src/utils/http'),
@@ -46,8 +46,8 @@ test('existing internal-key HTTP handler preserves legacy route and never falls 
  };
  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../src/handlers/push-wave-offer.js'),'utf8'),{exports,process:{env:{PUSH_TOKENS_TABLE:'tokens',NOTIFICATIONS_INTERNAL_KEY:'test-only'}},console:{error(){}},require:n=>{assert(modules[n],n);return modules[n];}});
  const event=body=>({httpMethod:'POST',headers:{'x-internal-key':'test-only'},body:JSON.stringify(body)});
- assert.equal((await exports.sendWaveOffer(event({driverId:'d',orderId:'o',offerId:'f'}))).statusCode,200);assert.equal(calls.length,1);
- assert.equal((await exports.sendWaveOffer(event({legacySourceVersion:1}))).statusCode,503);assert.equal(calls.length,1);
+ assert.equal((await exports.sendWaveOffer(event({driverId:'d',orderId:'o',offerId:'f'}))).statusCode,400);assert.equal(calls.length,0);
+ assert.equal((await exports.sendWaveOffer(event({legacySourceVersion:1}))).statusCode,503);assert.equal(calls.length,0);
  assert.equal((await exports.sendWaveOffer({...event({legacySourceVersion:1}),headers:{}})).statusCode,401);
 });
 

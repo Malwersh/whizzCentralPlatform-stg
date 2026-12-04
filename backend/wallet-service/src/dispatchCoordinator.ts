@@ -1,11 +1,12 @@
+import {dispatchWaveCount,dispatchWaveRule,dispatchWaveDuration} from './dispatchPolicy';
 import {financialDispatchTables} from './walletBindings';
 const {dispatchWaveSK,dispatchOfferSK}=require('../../src/utils/dispatch-cycle-keys');
 import {DynamoDBDocumentClient,TransactWriteCommand} from '@aws-sdk/lib-dynamodb';
-import {validateDispatchCycle,decideDispatchTransition,DispatchProgress} from './dispatchCycle';
+import {createDispatchCycle,validateDispatchCycle,decideDispatchTransition,DispatchProgress} from './dispatchCycle';
 import {strongGet,exactCheck,updateChecked,detach,equal,FinancialRow as Row} from './driverFinancialTransaction';
 import {quoteEntityIdValid,quoteHash} from './deliveryQuoteRecord';
 import {resolveFinancialOffer} from './financialOfferVersion';
-import {createStagingDriverOfferOrderReader,financialSnapshotFromOrderRead} from './driverOfferOrderReader';
+import {createStagingDriverOfferOrderReader,financialSnapshotFromOrderRead,offerWasWithdrawn} from './driverOfferOrderReader';
 import {unavailableDispatchSearch} from './financialSearch';
 const {isFinancialOrder,isTerminalOrderStatus,FINANCIAL_FIELDS}=require('../../order-service/legacy-order-policy');
 const fail=(code='DISPATCH_TRANSITION_CONFLICT'):never=>{throw Object.assign(Error(code),{code});};
@@ -22,17 +23,22 @@ const ms=(value:any)=>{
 export function createStagingDispatchCoordinator(options:{db:Pick<DynamoDBDocumentClient,'send'>;now?:()=>number;enableDeliveryFunding?:boolean;enableFullCash?:boolean}) {
  const {db}=options,now=options.now??Date.now;
  const T=financialDispatchTables();
+ function requiresCancellationResume(c:{job:Row;cycle:Row;order:Row}){
+  const cutoff=c.order.dispatchOfferBlockedThrough;
+  return c.order.exceptionCancellation?.state==='DECLINED'&&
+   c.job.resumedAfterCancellation!==cutoff&&offerWasWithdrawn(cutoff,c.cycle.startedAt);
+ }
  async function bound(orderId:string,assignmentId:string){
   if(![orderId,assignmentId].every(quoteEntityIdValid))return fail();
   const jobKey={orderId,SK:'METADATA'},orderKey={PK:'ORDER#'+orderId,SK:'META'};
   const job=await strongGet(db,T.jobs,jobKey);if(!job||job.dispatchJobId!==assignmentId)return fail();
   const cycle=validateDispatchCycle(job.dispatchCycle);
-  if(cycle.orderId!==orderId||cycle.assignmentId!==assignmentId||job.financialDispatch!==(cycle.engine==='FINANCIAL')||job.maxWaves!==cycle.policy.values.dispatch!.profiles[cycle.engine].normalWaves.length)return fail();
+  if(cycle.orderId!==orderId||cycle.assignmentId!==assignmentId||job.financialDispatch!==(cycle.engine==='FINANCIAL')||job.maxWaves!==dispatchWaveCount(cycle.policy.values.dispatch!.profiles[cycle.engine]))return fail();
   const order=await strongGet(db,T.orders,orderKey);
   if(!order||order.orderId!==orderId||order.deliveryJobId!==assignmentId||![order.storeId,order.businessId].some(v=>v===job.restaurantId)||[order.storeId,order.businessId].some(v=>v!==undefined&&v!==job.restaurantId)||isFinancialOrder(order)!==(cycle.engine==='FINANCIAL'))return fail();
   if(job.expiresAt!==cycle.searchDeadline&&!(cycle.engine==='FINANCIAL'&&order.financialRelease&&ms(job.expiresAt)>ms(cycle.startedAt)))return fail();
   const stop=job.status==='assigned'||order.driverId!=null||order.assignedDriverId!=null?'ASSIGNED':
-   isTerminalOrderStatus(order.status)||isTerminalOrderStatus(order.orderStatus)?'ORDER_TERMINAL':null;
+   isTerminalOrderStatus(order.status)||isTerminalOrderStatus(order.orderStatus)?'ORDER_TERMINAL':order.exceptionCancellation?.state==='REQUESTED'?'ORDER_CANCELLATION_PENDING':null;
   if(stop)return {stop,job,cycle,order,jobKey,orderKey,guards:[] as Row[]};
   if([order.deletionRequestId,order.deletionStatus,order.deletedAt,order.cancellationRequestId,order.cancellationStatus,order.returnCaseId,order.returnStatus].some(v=>v!=null)||order.isDeleted===true)return fail();
   let releaseGuard:Row|null=null;
@@ -40,7 +46,7 @@ export function createStagingDispatchCoordinator(options:{db:Pick<DynamoDBDocume
   else if(![order.status,order.orderStatus].some(s=>s==='ready_for_pickup')||[order.status,order.orderStatus].some(s=>s!==undefined&&s!=='ready_for_pickup'))return fail();
   const branchKey={businessId:job.restaurantId},branch=await strongGet(db,T.branch,branchKey);
   if(!branch||branch.status!=='approved'||branch.isActive===false||branch.ordersBlocked===true||branch.platformSuspended===true||!quoteEntityIdValid(branch.ownerId)||branch.deletionRequestId!=null||branch.deletedAt!=null||branch.isDeleted===true)return fail();
-  const orderFields=[...new Set([...Object.keys(order),...FINANCIAL_FIELDS,'driverId','assignedDriverId','deletionRequestId','deletionStatus','deletedAt','isDeleted','cancellationRequestId','cancellationStatus','returnCaseId','returnStatus'])];
+  const orderFields=[...new Set([...Object.keys(order),...FINANCIAL_FIELDS,'driverId','assignedDriverId','deletionRequestId','deletionStatus','deletedAt','isDeleted','cancellationRequestId','cancellationStatus','exceptionCancellation','dispatchOfferBlockedThrough','returnCaseId','returnStatus'])];
   const guards:Row[]=[exactCheck(T.orders,orderKey,order,orderFields),exactCheck(T.branch,branchKey,branch,[...new Set([...Object.keys(branch),'ownerId','deletedAt','deletionRequestId','isDeleted','isActive','ordersBlocked','platformSuspended'])]),
    ...['BUSINESS_LIFECYCLE#MERCHANT#'+job.restaurantId,'ACCOUNT_LIFECYCLE#MERCHANT#'+branch.ownerId].map(pk=>({ConditionCheck:{TableName:T.deletion,Key:{pk,sk:'META'},ConditionExpression:'attribute_not_exists(pk)'}}))];
   if(releaseGuard)guards.push(releaseGuard);
@@ -52,7 +58,7 @@ export function createStagingDispatchCoordinator(options:{db:Pick<DynamoDBDocume
   const key={orderId:c.cycle.orderId,SK:'DISPATCH_TRANSITION#'+ref.id},record=await strongGet(db,T.jobs,key);
   if(!record||record.kind!=='DISPATCH_TRANSITION'||record.intentId!==ref.id||record.sequence!==ref.sequence||record.cycleId!==c.cycle.id||record.cycleDigest!==c.cycle.digest||record.assignmentId!==c.cycle.assignmentId||record.policyVersion!==c.cycle.policy.version||!['START_WAVE','REVIEW'].includes(record.action)||!['PENDING','LEASED','APPLIED','CANCELLED'].includes(record.state)||!Number.isSafeInteger(record.leaseVersion)||record.leaseVersion<0)return fail();
   if(record.action==='START_WAVE'&&(!Number.isSafeInteger(record.waveNumber)||record.waveNumber<1||record.waveNumber>c.job.maxWaves||ms(record.waveDeadline)>ms(c.cycle.searchDeadline)))return fail();
-  if(record.action==='START_WAVE'){const profile=c.cycle.policy.values.dispatch!.profiles[c.cycle.engine];if(!equal(record.rule,profile.normalWaves[record.waveNumber-1])||record.offerTtlSeconds!==profile.offerTtlSeconds||ms(record.waveDeadline)<=ms(record.createdAt)||ms(record.waveDeadline)>ms(record.createdAt)+profile.waveDurationSeconds*1000)return fail();}
+  if(record.action==='START_WAVE'){const profile=c.cycle.policy.values.dispatch!.profiles[c.cycle.engine];if(!equal(record.rule,dispatchWaveRule(profile,record.waveNumber))||record.offerTtlSeconds!==profile.offerTtlSeconds||ms(record.waveDeadline)<=ms(record.createdAt)||ms(record.waveDeadline)>ms(record.createdAt)+dispatchWaveDuration(profile,record.waveNumber)*1000)return fail();}
   if(record.state==='LEASED'&&(!quoteEntityIdValid(record.leaseOwner)||record.leaseVersion<1||ms(record.leaseUntil)>ms(record.waveDeadline)))return fail();
   if(record.state==='APPLIED')ms(record.appliedAt);
   return {key,record};
@@ -81,20 +87,49 @@ export function createStagingDispatchCoordinator(options:{db:Pick<DynamoDBDocume
     else accepted=true;
    }
    if(offer.responseStatus!==declined)allDeclined=false;
-   const deadline=ms(offer.expiresAt);if(deadline>ms(prior.record.waveDeadline))return fail();latest=Math.max(latest,deadline);
-   if(offer.responseStatus===pending&&deadline<=now())expire.push(updateChecked(exactCheck(T.offers,key,offer),'SET #state=:state',{'#state':'responseStatus'},{':state':expired}));
+   const deadline=ms(offer.expiresAt);if(deadline>ms(prior.record.waveDeadline))return fail();const withdrawn=offerWasWithdrawn(c.order.dispatchOfferBlockedThrough,offer.sentAt);
+   if(!withdrawn)latest=Math.max(latest,deadline);
+   if(offer.responseStatus===pending&&(deadline<=now()||withdrawn))expire.push(updateChecked(exactCheck(T.offers,key,offer),'SET #state=:state',{'#state':'responseStatus'},{':state':expired}));
    else guards.push(exactCheck(T.offers,key,offer));
   }
-  const deadline=latest?Math.min(latest,ms(prior.record.waveDeadline)):ms(prior.record.waveDeadline);
+  const cutoff=c.order.dispatchOfferBlockedThrough;
+  const deadline=latest?Math.min(latest,ms(prior.record.waveDeadline)):offerWasWithdrawn(cutoff,prior.record.createdAt)?ms(cutoff):ms(prior.record.waveDeadline);
   const waveState=wave.driverIds.length===0?'EMPTY':allDeclined?'ALL_DECLINED':deadline<=now()?'EXPIRED':'OPEN';
   return {progress:{currentWave:n,assigned:accepted,terminal:false,waveState,waveDeadline:iso(deadline)} as DispatchProgress,guards,expire};
  }
  function receipt(row:Row,claimed:boolean){return {handled:true,action:row.action,intentId:row.intentId,cycleId:row.cycleId,sequence:row.sequence,waveNumber:row.waveNumber??null,state:row.state,claimed};}
  async function commit(tx:Row[]){if(tx.length>100||Buffer.byteLength(JSON.stringify(tx))>3500000)return fail();await db.send(new TransactWriteCommand({TransactItems:tx as any,ClientRequestToken:quoteHash(tx).slice(0,36)}));}
  return {
+  async resumeAfterCancellation(orderId:string,assignmentId:string){
+   const c=await bound(orderId,assignmentId),at=now();
+   const cutoff=c.order.dispatchOfferBlockedThrough;
+   if(c.stop||!requiresCancellationResume(c)||c.job.status!=='searching'||ms(cutoff)>=at||
+      c.order.holdId!=null||c.order.walletPendingHoldId!=null||Number(c.order.holdAmount??0)!==0||
+      c.order.financialAcceptance!=null)return null;
+   const token=quoteHash({priorCycle:c.cycle.id,caseId:c.order.exceptionCancellation.caseId,cutoff});
+   const cycle=createDispatchCycle({id:'DC:'+token,assignmentId:'DISPATCH:'+token,orderId,engine:c.cycle.engine,
+    startedAt:iso(at),policy:c.cycle.policy,keyVersion:c.cycle.engine==='FINANCIAL'?3:2});
+   const next:Row={...c.job,dispatchJobId:cycle.assignmentId,dispatchCycle:cycle,currentWaveNumber:0,
+    status:'searching',expiresAt:cycle.searchDeadline,resumedAfterCancellation:cutoff,updatedAt:iso(at)};
+   for(const field of ['dispatchTransition','dispatchReview','dispatchRestart','financialPreparingWave','financialRedispatch','dispatchCreation'])delete next[field];
+   const history={orderId,SK:'DISPATCH_CYCLE_HISTORY#'+quoteHash(c.cycle.id),kind:'DISPATCH_CYCLE_HISTORY',
+    schemaVersion:1,state:'ARCHIVED',cycleId:c.cycle.id,assignmentId:c.cycle.assignmentId,replacementCycleId:cycle.id,
+    cycleDigest:c.cycle.digest,caseId:c.order.exceptionCancellation.caseId,createdAt:iso(at),source:c.job};
+   const {Key:_key,...jobGuard}=exactCheck(T.jobs,c.jobKey,c.job).ConditionCheck;
+   const [orderGuard,...otherGuards]=c.guards;
+   await commit([
+    {Put:{...jobGuard,Item:next}},
+    {Put:{TableName:T.jobs,Item:history,ConditionExpression:'attribute_not_exists(orderId)'}},
+    updateChecked(orderGuard,'SET #job=:job,#updated=:updated',{'#job':'deliveryJobId','#updated':'updatedAt'},{':job':cycle.assignmentId,':updated':iso(at)}),
+    ...otherGuards,
+   ]);
+   return {orderId,assignmentId:cycle.assignmentId,cycleId:cycle.id};
+  },
   async plan(input:{orderId:string;assignmentId:string;source:'START'|'TIMEOUT'|'DECLINE'}){
    if(!input||Object.keys(input).sort().join(',')!=='assignmentId,orderId,source'||!['START','TIMEOUT','DECLINE'].includes(input.source))return fail();
    const c=await bound(input.orderId,input.assignmentId);if(c.stop)return {handled:true,action:'STOP',reason:c.stop};
+   if(requiresCancellationResume(c))
+    return {handled:true,action:'STOP',reason:'CANCELLATION_RESUME_REQUIRED'};
    const prior=await intentFor(c),time=now();if(!Number.isSafeInteger(time)||time<ms(c.cycle.startedAt))return fail();
    if(c.job.status==='no_driver_available'&&prior?.record.action==='REVIEW')return receipt(prior.record,false);
    if(c.job.status!=='searching')return fail();
@@ -105,7 +140,7 @@ export function createStagingDispatchCoordinator(options:{db:Pick<DynamoDBDocume
    if(c.cycle.engine==='FINANCIAL'&&prior&&prior.record.action==='START_WAVE'&&['PENDING','LEASED'].includes(prior.record.state)&&time>=ms(prior.record.waveDeadline)&&time<Math.min(ms(c.cycle.searchDeadline),ms(c.job.expiresAt))&&c.job.currentWaveNumber===prior.record.waveNumber-1){
     const waveKey={orderId:input.orderId,SK:dispatchWaveSK(c.cycle,prior.record.waveNumber)},wave=await strongGet(db,T.jobs,waveKey);
     if(!wave){
-     const profile=c.cycle.policy.values.dispatch!.profiles.FINANCIAL,deadline=iso(Math.min(time+profile.waveDurationSeconds*1000,ms(c.cycle.searchDeadline),ms(c.job.expiresAt)));
+     const profile=c.cycle.policy.values.dispatch!.profiles.FINANCIAL,deadline=iso(Math.min(time+dispatchWaveDuration(profile,prior.record.waveNumber)*1000,ms(c.cycle.searchDeadline),ms(c.job.expiresAt)));
      const next={...prior.record,state:'PENDING',firstCreatedAt:prior.record.firstCreatedAt??prior.record.createdAt,createdAt:iso(time),waveDeadline:deadline,leaseUntil:iso(time),preparationRetries:(prior.record.preparationRetries??0)+1};
      const write=updateChecked(exactCheck(T.jobs,prior.key,prior.record),'SET #s=:s,#at=:at,#first=:first,#deadline=:deadline,#until=:until,#retries=:retries',{'#s':'state','#at':'createdAt','#first':'firstCreatedAt','#deadline':'waveDeadline','#until':'leaseUntil','#retries':'preparationRetries'},{':s':'PENDING',':at':next.createdAt,':first':next.firstCreatedAt,':deadline':deadline,':until':next.leaseUntil,':retries':next.preparationRetries});
      await commit([write,exactCheck(T.jobs,c.jobKey,c.job),...c.guards,{ConditionCheck:{TableName:T.jobs,Key:waveKey,ConditionExpression:'attribute_not_exists(orderId)'}}]);
@@ -150,7 +185,7 @@ export function createStagingDispatchCoordinator(options:{db:Pick<DynamoDBDocume
   async acquire(input:{orderId:string;assignmentId:string;intentId:string;owner:string;leaseSeconds:number}){
    if(!input||Object.keys(input).sort().join(',')!=='assignmentId,intentId,leaseSeconds,orderId,owner'||![input.intentId,input.owner].every(quoteEntityIdValid)||!Number.isSafeInteger(input.leaseSeconds)||input.leaseSeconds<1||input.leaseSeconds>120)return fail();
    const c=await bound(input.orderId,input.assignmentId),prior=await intentFor(c),time=now();
-   if(c.stop||!prior||prior.record.intentId!==input.intentId||prior.record.action!=='START_WAVE'||!['PENDING','LEASED','APPLIED'].includes(prior.record.state)||time>=Math.min(ms(c.cycle.searchDeadline),ms(prior.record.waveDeadline))||time<ms(c.cycle.startedAt))return fail();
+   if(c.stop||requiresCancellationResume(c)||!prior||prior.record.intentId!==input.intentId||prior.record.action!=='START_WAVE'||!['PENDING','LEASED','APPLIED'].includes(prior.record.state)||time>=Math.min(ms(c.cycle.searchDeadline),ms(prior.record.waveDeadline))||time<ms(c.cycle.startedAt))return fail();
    const record=prior.record;
    if(record.leaseOwner&&ms(record.leaseUntil)>time){if(record.leaseOwner===input.owner)return {acquired:true,replayed:true,intentId:record.intentId,leaseVersion:record.leaseVersion,leaseUntil:record.leaseUntil};return {acquired:false,intentId:record.intentId};}
    if(record.leaseVersion>=Number.MAX_SAFE_INTEGER)return fail();
@@ -163,7 +198,7 @@ export function createStagingDispatchCoordinator(options:{db:Pick<DynamoDBDocume
   async responseFence(input:{orderId:string;assignmentId:string;waveNumber:number}){
    if(!input||Object.keys(input).sort().join(',')!=='assignmentId,orderId,waveNumber'||!Number.isSafeInteger(input.waveNumber)||input.waveNumber<1)return fail();
    const c=await bound(input.orderId,input.assignmentId),prior=await intentFor(c),time=now();
-   if(c.stop||c.job.status!=='searching'||c.job.currentWaveNumber!==input.waveNumber||!prior||prior.record.action!=='START_WAVE'||prior.record.state!=='APPLIED'||prior.record.waveNumber!==input.waveNumber||time>=Math.min(ms(c.cycle.searchDeadline),ms(prior.record.waveDeadline)))return fail('DISPATCH_WAVE_NOT_READY');
+   if(c.stop||requiresCancellationResume(c)||c.job.status!=='searching'||c.job.currentWaveNumber!==input.waveNumber||!prior||prior.record.action!=='START_WAVE'||prior.record.state!=='APPLIED'||prior.record.waveNumber!==input.waveNumber||time>=Math.min(ms(c.cycle.searchDeadline),ms(prior.record.waveDeadline)))return fail('DISPATCH_WAVE_NOT_READY');
    const key={orderId:input.orderId,SK:dispatchWaveSK(c.cycle,input.waveNumber)},wave=await strongGet(db,T.jobs,key);
    if(!wave||wave.kind!==(c.cycle.engine==='FINANCIAL'?'FINANCIAL_WAVE':'DISPATCH_WAVE')||wave.waveNumber!==input.waveNumber||wave.state!=='READY'||wave.assignmentId!==input.assignmentId||wave.branchId!==c.job.restaurantId||wave.cycleDigest!==c.cycle.digest||wave.transitionId!==prior.record.intentId||!Array.isArray(wave.driverIds)||wave.driverIds.length>25||new Set(wave.driverIds).size!==wave.driverIds.length||!wave.driverIds.every(quoteEntityIdValid))return fail('DISPATCH_WAVE_NOT_READY');
    return {job:detach(c.job),order:detach(c.order),cycle:c.cycle,intent:detach(prior.record),wave:detach(wave),guards:[exactCheck(T.jobs,c.jobKey,c.job),exactCheck(T.jobs,prior.key,prior.record),exactCheck(T.jobs,key,wave),...c.guards]};
@@ -171,7 +206,7 @@ export function createStagingDispatchCoordinator(options:{db:Pick<DynamoDBDocume
   async executionFence(input:{orderId:string;assignmentId:string;intentId:string;owner:string;leaseVersion:number}){
    if(!input||Object.keys(input).sort().join(',')!=='assignmentId,intentId,leaseVersion,orderId,owner'||![input.intentId,input.owner].every(quoteEntityIdValid)||!Number.isSafeInteger(input.leaseVersion)||input.leaseVersion<1)return fail();
    const c=await bound(input.orderId,input.assignmentId),prior=await intentFor(c),time=now();
-   if(c.stop||!prior||prior.record.intentId!==input.intentId||!['LEASED','APPLIED'].includes(prior.record.state)||prior.record.leaseOwner!==input.owner||prior.record.leaseVersion!==input.leaseVersion||ms(prior.record.leaseUntil)<=time||Math.min(ms(c.cycle.searchDeadline),ms(prior.record.waveDeadline))<=time)return fail('DISPATCH_LEASE_EXPIRED');
+   if(c.stop||requiresCancellationResume(c)||!prior||prior.record.intentId!==input.intentId||!['LEASED','APPLIED'].includes(prior.record.state)||prior.record.leaseOwner!==input.owner||prior.record.leaseVersion!==input.leaseVersion||ms(prior.record.leaseUntil)<=time||Math.min(ms(c.cycle.searchDeadline),ms(prior.record.waveDeadline))<=time)return fail('DISPATCH_LEASE_EXPIRED');
    return {intent:detach(prior.record),guards:[exactCheck(T.jobs,c.jobKey,c.job),exactCheck(T.jobs,prior.key,prior.record),...c.guards],requiresAtomicComposition:true};
   }
  };

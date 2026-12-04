@@ -22,11 +22,11 @@ export function createStagingLegacyOfferDelivery(options:{db:Pick<DynamoDBDocume
   const data=pinnedWavePushData(buildLegacySourcePush(message),now());
   if(message.dispatchDriverId!==driverId||data.dispatchDriverId!==driverId||message.eventId!==message.offerId)return fail();
   const digest=quoteHash(message),pushDigest=pinnedWavePushDigest(data),key={orderId:message.orderId,SK:dispatchOfferSK({id:message.cycleId,engine:'LEGACY',...(message.dispatchKeyVersion===2?{keyVersion:2}:{})},driverId,message.waveNumber)};
-  function ack(row:Row){const a=row.deliveryAck;if(a===undefined)return {schemaVersion:1,messageDigest:digest,pushDigest,websocketAccepted:false,websocketUnavailable:false,pushAccepted:false};
-   if(a.schemaVersion!==1||a.messageDigest!==digest||a.pushDigest!==pushDigest||!['websocketAccepted','websocketUnavailable','pushAccepted'].every(k=>typeof a[k]==='boolean'))return fail();return a;}
+  function ack(row:Row){const a=row.deliveryAck;if(a===undefined)return {schemaVersion:1,messageDigest:digest,pushDigest,websocketAccepted:false,websocketUnavailable:false,pushAccepted:false,pushUnavailable:false};
+   if(a.schemaVersion!==1||a.messageDigest!==digest||a.pushDigest!==pushDigest||!['websocketAccepted','websocketUnavailable','pushAccepted'].every(k=>typeof a[k]==='boolean')||(a.pushUnavailable!==undefined&&typeof a.pushUnavailable!=='boolean'))return fail();return a;}
   async function fence(){const f=await context.fence();if(f.offer.offerId!==message.offerId||f.offer.driverId!==driverId||f.offer.driverSubjectId!==message.driverId||f.offer.dispatchCycleId!==message.cycleId||quoteHash(buildLegacySourceMessage({job:{},offer:f.offer}))!==digest)return fail();return f;}
   async function check(){const f=await fence();await db.send(new TransactWriteCommand({TransactItems:composeDispatchTransaction([],f.guards) as any}));return f;}
-  async function mark(field?:'websocketAccepted'|'websocketUnavailable'|'pushAccepted'){
+  async function mark(field?:'websocketAccepted'|'websocketUnavailable'|'pushAccepted'|'pushUnavailable'){
    const f=await fence(),saved={...ack(f.offer),...(field?{[field]:true}:{}),updatedAt:new Date(now()).toISOString()};
    const writes=[updateChecked(exactCheck('WaveOffers_staging',key,f.offer),'SET #ack=:ack',{'#ack':'deliveryAck'},{':ack':saved})];
    const tx=composeDispatchTransaction(writes,f.guards);
@@ -43,17 +43,20 @@ export function createStagingLegacyOfferDelivery(options:{db:Pick<DynamoDBDocume
    }
   }
   f=await check();a=ack(f.offer);
-  if(!a.pushAccepted){
+  if(!a.pushAccepted&&!a.pushUnavailable){
    // Receiver checks the same expiry again; never extend validity on retry.
-   pinnedWavePushData(buildLegacySourcePush(message),now());let accepted=false;
+   pinnedWavePushData(buildLegacySourcePush(message),now());let result:null|'pushAccepted'|'pushUnavailable'=null;
    await options.beforeSend?.(message.orderId,driverId);
    try{const response=await options.postPush({...data,dispatchMessageDigest:digest}),body=JSON.parse(response.body);
-    accepted=response.statusCode>=200&&response.statusCode<300&&body.success===true&&body.offerId===message.offerId&&body.eventId===message.eventId&&body.cycleId===message.cycleId&&body.driverId===message.driverId&&Number.isSafeInteger(body.successCount)&&body.successCount>0;
+    const verified=response.statusCode>=200&&response.statusCode<300&&body.offerId===message.offerId&&
+     body.eventId===message.eventId&&body.cycleId===message.cycleId&&body.driverId===message.driverId;
+    if(verified&&body.success===true&&Number.isSafeInteger(body.successCount)&&body.successCount>0)result='pushAccepted';
+    if(verified&&body.skipped==='NO_ACTIVE_DEVICE'&&a.websocketAccepted)result='pushUnavailable';
    }catch{/* Provider errors and unparseable acknowledgements never count as success. */}
-   if(accepted)await mark('pushAccepted');
+   if(result)await mark(result);
   }
   f=await check();a=ack(f.offer);
-  if(!a.pushAccepted||!a.websocketAccepted&&!a.websocketUnavailable)return fail('LEGACY_DELIVERY_RETRY_REQUIRED');
+  if(!(a.pushAccepted||a.pushUnavailable)||!a.websocketAccepted&&!a.websocketUnavailable)return fail('LEGACY_DELIVERY_RETRY_REQUIRED');
  };
 }
 /** Trusted production transport binding, still dependency-injected and NOT an

@@ -332,17 +332,21 @@ function createBroadcast({ db, send, streamArn, dispatchReady, forwardPerformanc
           eventName: record.eventName, dynamodb: { NewImage: project(record.dynamodb.NewImage),
             OldImage: project(record.dynamodb.OldImage), SequenceNumber: record.dynamodb.SequenceNumber } });
       }
-      if (dispatchReady && record.eventName === 'MODIFY' && previous &&
-          next.status === 'ready_for_pickup' && previous.status !== 'ready_for_pickup' &&
-          previous.orderStatus !== 'ready_for_pickup' && next.deliveryJobId == null) {
+      const enteredCancellationReview=previous?.exceptionCancellation?.state!=='REQUESTED'&&
+        next.exceptionCancellation?.state==='REQUESTED';
+      const resumedAfterReview=previous?.exceptionCancellation?.state==='REQUESTED'&&
+        next.exceptionCancellation?.state==='DECLINED';
+      const becameReady=next.status==='ready_for_pickup'&&next.deliveryJobId==null&&
+        (resumedAfterReview||(previous?.status!=='ready_for_pickup'&&previous?.orderStatus!=='ready_for_pickup'));
+      if (dispatchReady && record.eventName === 'MODIFY' && previous && (enteredCancellationReview||becameReady)) {
         const fields = ['PK','SK','orderId','status','orderStatus','storeId','businessId',
-          'financialSearch','deliveryJobId','financialRelease','excludedDrivers'];
+          'financialSearch','deliveryJobId','financialRelease','excludedDrivers','exceptionCancellation'];
         const NewImage = Object.fromEntries(fields.filter(key => record.dynamodb.NewImage[key] !== undefined)
           .map(key => [key, record.dynamodb.NewImage[key]]));
         for (const field of ['financialSnapshot','commercialPricing']) {
           if (next[field] != null) NewImage[field] = { BOOL: true };
         }
-        const OldImage = Object.fromEntries(['status','orderStatus'].filter(key => record.dynamodb.OldImage[key] !== undefined)
+        const OldImage = Object.fromEntries(['status','orderStatus','exceptionCancellation'].filter(key => record.dynamodb.OldImage[key] !== undefined)
           .map(key => [key, record.dynamodb.OldImage[key]]));
         await dispatchReady({ eventSource: record.eventSource, eventSourceARN: record.eventSourceARN,
           eventName: record.eventName, eventID: record.eventID,

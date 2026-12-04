@@ -128,10 +128,17 @@ test('revoked, moved, expired or transferred devices receive no alert',async()=>
   }
 });
 
-test('cancellation includes review and final state and honors silent device configuration',async()=>{
+test('ordinary status changes send no push and cancellation is silent on sound-enabled devices',async()=>{
   const f=fixture();
-  await f.register({soundEnabled:false});
+  await f.register({soundEnabled:true});
   const pending=f.order;
+  const confirmed={...pending,status:'confirmed'};
+  const ready={...pending,status:'ready'};
+  f.save(tables.orders,f.orderKey,confirmed);
+  await f.run(confirmed,pending);
+  f.save(tables.orders,f.orderKey,ready);
+  await f.run(ready,confirmed);
+  assert.equal(f.sent.length,0);
   const requested={...pending,exceptionCancellation:{state:'REQUESTED',requestId:'req1'}};
   f.save(tables.orders,f.orderKey,requested);
   await f.run(requested,pending);

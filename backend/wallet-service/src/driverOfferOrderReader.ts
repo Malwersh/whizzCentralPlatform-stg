@@ -10,7 +10,7 @@ import { checkoutTables } from './checkoutTables';
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const fields = ['PK', 'SK', 'orderId', 'storeId', 'businessId', 'merchantId', 'status', 'orderStatus', 'driverId', 'assignedDriverId',
   'deletionRequestId', 'deletionStatus', 'isDeleted', 'deletedAt', 'financialSnapshot', 'holdId', 'holdStatus', 'holdAmount',
-  'walletPendingHoldId', 'financialAcceptance', 'assignmentAttemptCounter', 'financialRelease', 'financialOutcome', 'returnStatus', 'returnCaseId', 'cancellationStatus', 'cancellationRequestId', 'items', 'storeName', 'storeImage', 'storeAddress', 'estimatedReadyAt','commercialPricing','customerName','deliveryAddress'];
+  'walletPendingHoldId', 'financialAcceptance', 'assignmentAttemptCounter', 'financialRelease', 'financialOutcome', 'returnStatus', 'returnCaseId', 'cancellationStatus', 'cancellationRequestId', 'exceptionCancellation', 'dispatchOfferBlockedThrough', 'items', 'storeName', 'storeImage', 'storeAddress', 'estimatedReadyAt','commercialPricing','customerName','deliveryAddress'];
 export class DriverOfferOrderReadError extends Error {
   constructor(public readonly code: 'INVALID_DRIVER_OFFER_ORDER_READ' | 'DRIVER_OFFER_ORDER_UNAVAILABLE' |
     'DRIVER_OFFER_FINANCIAL_SNAPSHOT_REQUIRED' | 'DRIVER_OFFER_PAYMENT_READER_REQUIRED') {
@@ -78,6 +78,7 @@ export function createStagingDriverOfferOrderReader(options: { db: Pick<DynamoDB
         [saved.status, saved.orderStatus].some(v => v !== undefined && v !== 'ready_for_pickup') || saved.driverId != null || saved.assignedDriverId != null ||
         saved.holdId != null || saved.walletPendingHoldId != null || saved.financialAcceptance != null ||
         saved.financialOutcome != null || saved.returnStatus != null || saved.returnCaseId != null || saved.cancellationStatus != null || saved.cancellationRequestId != null || saved.deletionRequestId != null || saved.deletionStatus != null || saved.deletedAt != null || (saved.isDeleted !== undefined && saved.isDeleted !== false)) return fail('DRIVER_OFFER_ORDER_UNAVAILABLE');
+    if (saved.exceptionCancellation?.state === 'REQUESTED') return fail('DRIVER_OFFER_ORDER_UNAVAILABLE');
     const previousAttempt=saved.assignmentAttemptCounter??0;
     let priorRelease:Row|null=null,releaseCondition:Row|null=null;
     if(!Number.isSafeInteger(previousAttempt)||previousAttempt<0||previousAttempt>=1000)return fail('DRIVER_OFFER_ORDER_UNAVAILABLE');
@@ -114,11 +115,16 @@ export function createStagingDriverOfferOrderReader(options: { db: Pick<DynamoDB
       if (saved[field] === undefined) conditions.push(`attribute_not_exists(#f${i})`);
       else { conditions.push(`#f${i} = :v${i}`); values[':v' + i] = copy(saved[field]); }
     }
-    return copy({commercialPricing:saved.commercialPricing??null, estimatedReadyAt:saved.estimatedReadyAt ?? null, display:driverOfferDisplay(saved), priorRelease, releaseCondition, nextAssignmentAttempt:previousAttempt+1, snapshot, snapshotHash: envelope.schemaVersion>=2?envelope.digest:quoteHash(snapshot), ...(envelope.schemaVersion>=2?{deliveryFunding:envelope.deliveryFunding}:{}),...(envelope.schemaVersion===3?{settlementModel:envelope.settlementModel}:{}), condition: { ConditionCheck: {
+    return copy({dispatchOfferBlockedThrough:saved.dispatchOfferBlockedThrough??null,commercialPricing:saved.commercialPricing??null, estimatedReadyAt:saved.estimatedReadyAt ?? null, display:driverOfferDisplay(saved), priorRelease, releaseCondition, nextAssignmentAttempt:previousAttempt+1, snapshot, snapshotHash: envelope.schemaVersion>=2?envelope.digest:quoteHash(snapshot), ...(envelope.schemaVersion>=2?{deliveryFunding:envelope.deliveryFunding}:{}),...(envelope.schemaVersion===3?{settlementModel:envelope.settlementModel}:{}), condition: { ConditionCheck: {
       TableName: tables.orders, Key: key, ConditionExpression: conditions.join(' AND '),
       ExpressionAttributeNames: names, ExpressionAttributeValues: values
     } }, requiresAtomicComposition: true, requiresLiveDriverAndDeletionGuards: true, performsWrites: false });
   } });
+}
+
+/** Offers issued before a cancellation review ended stay withdrawn. */
+export function offerWasWithdrawn(blockedThrough:unknown, issuedAt:unknown) {
+  return typeof blockedThrough==='string' && (!(Date.parse(String(issuedAt))>Date.parse(blockedThrough)));
 }
 
 /** Reconstruct the exact versioned envelope from an already verified reader result.

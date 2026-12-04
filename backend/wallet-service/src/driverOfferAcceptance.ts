@@ -1,3 +1,4 @@
+import {offerWasWithdrawn} from './driverOfferOrderReader';
 import {financialDispatchTables} from './walletBindings';
 const vehicleRegistry=require('../../shared/driver-vehicles-308');
 import {financialOfferSK} from './financialOfferKey';
@@ -58,6 +59,7 @@ export function createStagingDriverOfferAcceptance(options:{db:Pick<DynamoDBDocu
     const replay=prior(saved);if(replay)return replay;
     if(saved.responseStatus!=='financial_pending'||saved.isWinner!==false)return fail('FINANCIAL_ACCEPTANCE_CONFLICT');
     const references=await (options.contextForOffer?.(offer)??context).checkAcceptance({orderId,branchId:offer.branchId,driverId:actor.driverId,offerId,waveNumber});
+    if(offerWasWithdrawn(references.order.dispatchOfferBlockedThrough,saved.sentAt??offer.createdAt))return fail('FINANCIAL_ACCEPTANCE_CONFLICT');
     if(references.subjectId!==actor.subjectId||references.driver.vehicleType!==offer.source.driver.vehicleType||references.assignment.dispatchJobId!==offer.assignmentId)return fail('FINANCIAL_ACCEPTANCE_CONFLICT');
     const vehicleEvidence=vehicleRegistry.enforce(references.driver)?vehicleRegistry.eligibility(references.driver,now()):null;
     if(vehicleEvidence&&!vehicleEvidence.eligible)return fail('FINANCIAL_ACCEPTANCE_CONFLICT');
@@ -178,6 +180,7 @@ export function createStagingDriverOfferAcceptance(options:{db:Pick<DynamoDBDocu
     if(saved.responseStatus!=='financial_pending'||saved.isWinner!==false)return fail('FINANCIAL_ACCEPTANCE_CONFLICT');
     const live=await (options.contextForOffer?.(offer)??context).checkAcceptance({orderId:input.orderId,branchId:offer.branchId,driverId:actor.driverId,offerId:input.offerId,waveNumber:input.waveNumber});
     versionedFinancialOfferView(offer,actor.driverId,actor.subjectId,new Date(now()).toISOString(),options.enableDeliveryFunding,options.enableFullCash);
+    if(offerWasWithdrawn(live.order.dispatchOfferBlockedThrough,saved.sentAt??offer.createdAt))return fail('FINANCIAL_ACCEPTANCE_CONFLICT');
     const wave=Object.prototype.hasOwnProperty.call(live.assignment,'dispatchCycle')?await strongGet(db,tables.jobs,{orderId:input.orderId,SK:financialWaveSK(live.assignment,input.waveNumber)}):null;
     const pinnedGuards=await pinnedFinancialWaveFence(db,live.assignment,offer,input.waveNumber,wave,now());
     const g=live.guards;

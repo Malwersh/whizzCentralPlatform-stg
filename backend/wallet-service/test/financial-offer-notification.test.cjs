@@ -9,9 +9,13 @@ const {createStagingFinancialOfferHydration:hydration}=require('../dist/financia
 async function setup(){
  const f=await fixture();f.env={...scopeEnv({orders:[{orderId:'order1',branchId:'branch1',customerSubjectId:'customer'}],drivers:[{driverId:'driver1',subjectId:'driver1'},{driverId:'driver2',subjectId:'driver2'}]}),PINNED_DISPATCH_ACCOUNT_ID:'699561669180',PINNED_FINANCIAL_PUSH_MODE:'REQUIRED',FINANCIAL_PUSH_VALIDATION_MODE:'REQUIRED',FINANCIAL_DELIVERY_FUNDING_MODE:'REQUIRED',PUSH_TOKENS_TABLE:'WizzCentral_PushDeviceTokens_staging'};
  f.order().userSub='customer';f.order().financeRollout=scopePin(f.env,'order1');await f.create();await f.execute();f.message=f.out.find(x=>x.id==='driver1').message;
- f.token={token:'synthetic-token',subjectId:'driver1',app:'driver',env:'staging',ttl:Math.floor(f.time/1000)+600,soundReady:[]};f.put(f.env.PUSH_TOKENS_TABLE,f.token);
- const send=f.db.send;f.db.send=async c=>{const q=c.input;if(c.constructor.name==='QueryCommand'&&q.TableName===f.env.PUSH_TOKENS_TABLE)return {Items:[f.token]};if(c.constructor.name==='GetCommand'&&(q.TableName===f.env.PUSH_TOKENS_TABLE||!q.ExpressionAttributeNames)){const row=q.TableName===f.env.PUSH_TOKENS_TABLE?f.token:f.get(q.TableName,q.Key);return {Item:row&&structuredClone(row)};}return send(c);};
- f.sent=[];f.beforeProvider=()=>{};f.receive=receiver({db:{send:async command=>{assert(['WizzCentral_PushDeviceTokens_staging','staging-PlatformStaff'].includes(command.input.TableName),'notification role attempted financial read');return f.db.send(command);}},verifyReference:async ref=>{await validation({db:f.db,env:f.env,now:()=>f.time})(ref);},env:f.env,now:()=>f.time,getMessaging:async()=>{f.beforeProvider();return {sendEachForMulticast:async m=>{f.sent.push(m);return {successCount:1};}};}});
+ f.device='offer-11111111-1111-4111-8111-111111111111';
+ f.state=f.get('WizzDriverLiveState_staging',{driverId:'driver1'});
+ f.state.searchPushDeviceId=f.device;
+ f.token={deviceId:f.device,token:'synthetic-token',subjectId:'driver1',app:'driver',env:'staging',ttl:Math.floor(f.time/1000)+600,soundReady:[]};f.put(f.env.PUSH_TOKENS_TABLE,f.token);
+ const send=f.db.send;f.db.send=async c=>{const q=c.input;if(c.constructor.name==='QueryCommand'&&q.TableName===f.env.PUSH_TOKENS_TABLE)return {Items:f.tokens};if(c.constructor.name==='GetCommand'&&(q.TableName===f.env.PUSH_TOKENS_TABLE||!q.ExpressionAttributeNames)){const row=q.TableName===f.env.PUSH_TOKENS_TABLE?f.tokens.find(row=>row.token===q.Key.token):f.get(q.TableName,q.Key);return {Item:row&&structuredClone(row)};}return send(c);};
+ f.tokens=[f.token];
+ f.sent=[];f.beforeProvider=()=>{};f.receive=receiver({db:{send:async command=>{assert(['WizzCentral_PushDeviceTokens_staging','staging-PlatformStaff'].includes(command.input.TableName),'notification role attempted financial read');return f.db.send(command);}},verifyReference:async ref=>(await validation({db:f.db,env:f.env,now:()=>f.time})(ref)).deviceId,env:f.env,now:()=>f.time,getMessaging:async()=>{f.beforeProvider();return {sendEachForMulticast:async m=>{f.sent.push(m);return {successCount:1};}};}});
  f.reference=null;f.post=async ref=>{f.reference=ref;return f.receive(ref);};
  f.send=sender({db:f.db,now:()=>f.time,enableDeliveryFunding:true,beforeSend:async()=>{},postSocket:async()=>{},postPush:ref=>f.post(ref)});
  f.hydrate=(actor={driverId:'driver1',subjectId:'driver1'})=>hydration({db:f.db,now:()=>f.time,enableDeliveryFunding:true,authenticate:async()=>actor,authorize:async()=>{}})(f.reference);
@@ -45,4 +49,21 @@ test('delegated validator invokes only fixed financial service and requires exac
 });
 test('private validation mode off cannot use the financial proof reader',async()=>{
  const f=await setup();f.env.FINANCIAL_PUSH_VALIDATION_MODE='OFF';await assert.rejects(f.send('driver1',f.message),/NOT_ALLOWED/);assert.equal(f.sent.length,0);
+});
+
+test('only the current search installation receives a wave alert across devices',async()=>{
+ const f=await setup();
+ f.tokens.push({...f.token,token:'offline-phone',deviceId:'offer-22222222-2222-4222-8222-222222222222'});
+ f.tokens.push({...f.token,token:'retired-token',updatedAt:'2026-01-01T00:00:00.000Z'});
+ f.token.updatedAt='2026-10-01T00:00:00.000Z';
+ await f.send('driver1',f.message);
+ assert.deepEqual(f.sent.map(m=>m.tokens),[['synthetic-token']]);
+});
+test('an offline search or device switch before sending suppresses the push',async()=>{
+ for(const change of [f=>{f.state.isSearching=false;},f=>{f.state.searchPushDeviceId='offer-22222222-2222-4222-8222-222222222222';}]){
+  const f=await setup();
+  f.beforeProvider=()=>change(f);
+  await assert.rejects(f.send('driver1',f.message),/RETRY_REQUIRED/);
+  assert.equal(f.sent.length,0);
+ }
 });

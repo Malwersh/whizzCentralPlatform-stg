@@ -121,7 +121,10 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
     let retry;
     try {
       const sender=await messaging();
-      await sender.send(applySound(base,soundFile(sound,'merchantNewOrder',row.soundEnabled!==false,row.soundReady??[]),'merchant_orders'));
+      const file = notice.action === 'new_order'
+        ? soundFile(sound, 'merchantNewOrder', row.soundEnabled !== false, row.soundReady ?? [])
+        : null;
+      await sender.send(applySound(base, file, 'merchant_orders'));
     } catch (error) {
       if (['messaging/registration-token-not-registered','messaging/invalid-registration-token'].includes(error.code)) {
         if (row.branchDeviceId) try {
@@ -161,7 +164,7 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
           for (const row of page.Items??[]) {
             if (row.app!=='merchant' || !id(row.branchDeviceId) || row.token!==tokenKey(row.branchDeviceId).token) continue;
             if (!canRun()) throw Error('ORDER_NOTICE_RETRY_PENDING');
-            sound??=await policy();
+            if (notice.action === 'new_order') sound ??= await policy();
             await sendPaired(notice,row,sound);
           }
           cursor=page.LastEvaluatedKey;

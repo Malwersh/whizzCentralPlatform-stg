@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "Staging commercial option metadata reads only",
+  "Description": "Staging commercial option metadata and indexed merchant notice delivery.",
   "Parameters": {
     "StaffRoleName": {
       "Type": "String"
@@ -54,6 +54,39 @@
                     "fundingPolicyId",
                     "fundingPolicyVersion"
                   ]
+                }
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": "dynamodb:Query",
+              "Resource": "arn:aws:dynamodb:us-east-1:699561669180:table/staging-WalletNotifications/index/PendingDelivery",
+              "Condition": {
+                "ForAllValues:StringEquals": {
+                  "dynamodb:LeadingKeys": [
+                    "STAGING_COMMERCIAL_PENDING"
+                  ]
+                },
+                "Null": {
+                  "dynamodb:LeadingKeys": "false"
+                }
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:PutItem",
+                "dynamodb:UpdateItem"
+              ],
+              "Resource": "arn:aws:dynamodb:us-east-1:699561669180:table/staging-WalletNotifications",
+              "Condition": {
+                "ForAllValues:StringLike": {
+                  "dynamodb:LeadingKeys": [
+                    "STAGING_COMMERCIAL_NOTICE#*"
+                  ]
+                },
+                "Null": {
+                  "dynamodb:LeadingKeys": "false"
                 }
               }
             }

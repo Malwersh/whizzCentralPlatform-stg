@@ -21,7 +21,7 @@ export interface DispatchProfile {
   newDriverExemption: { belowCompletedTrips: number; missingHistory: 'LEGACY_COMPAT' | 'NOT_EXEMPT' };
   repeatOffers: { reofferFromWave: number | null; excludeUnassignedDrivers: true; policy: 'LEGACY_COMPAT' };
   recovery: {
-    enabled: false;
+    enabled: boolean;
     radiusMeters: number | null;
     boostBasisPoints: number | null;
     maximumPickupEtaSeconds: number | null;
@@ -74,8 +74,11 @@ export function validateDispatchPolicy(value: unknown): DispatchPolicy {
     if (repeat.reofferFromWave !== null) integer(repeat.reofferFromWave, 1, p.normalWaves.length);
     if (repeat.excludeUnassignedDrivers !== true || repeat.policy !== 'LEGACY_COMPAT') return invalid();
     const recovery = object(p.recovery, ['enabled', 'radiusMeters', 'boostBasisPoints', 'maximumPickupEtaSeconds', 'durationSeconds', 'budgetMinor', 'legacyReference']);
-    // A funded recovery writer and approved bounds are not implemented yet.
-    if (recovery.enabled !== false) return invalid();
+    if (typeof recovery.enabled !== 'boolean') return invalid();
+    if (recovery.enabled && (engine !== 'FINANCIAL' || p.normalWaves.length !== 4 ||
+        recovery.radiusMeters === null || recovery.boostBasisPoints === null || recovery.boostBasisPoints === 0 ||
+        recovery.maximumPickupEtaSeconds === null || recovery.durationSeconds === null ||
+        recovery.budgetMinor === null || recovery.budgetMinor < 1000)) return invalid();
     for (const [field, min, max] of [['radiusMeters', 1, 50000], ['boostBasisPoints', 0, 10000], ['maximumPickupEtaSeconds', 1, 7200], ['durationSeconds', 1, 1800], ['budgetMinor', 0, Number.MAX_SAFE_INTEGER]] as const)
       if (recovery[field] !== null) integer(recovery[field], min, max);
     if (recovery.legacyReference !== null) {
@@ -86,4 +89,30 @@ export function validateDispatchPolicy(value: unknown): DispatchPolicy {
   }
   if (Buffer.byteLength(JSON.stringify(root)) > 32000) return invalid();
   return JSON.parse(JSON.stringify(root));
+}
+
+export function dispatchWaveCount(profile: DispatchProfile) {
+  return profile.normalWaves.length + Number(profile.recovery.enabled);
+}
+
+export function dispatchWaveRecovery(profile: DispatchProfile, waveNumber: number) {
+  if (!profile.recovery.enabled || waveNumber !== dispatchWaveCount(profile)) return null;
+  const { boostBasisPoints, maximumPickupEtaSeconds, budgetMinor } = profile.recovery;
+  return { boostBasisPoints: boostBasisPoints!, maximumPickupEtaSeconds: maximumPickupEtaSeconds!, budgetMinor: budgetMinor! };
+}
+
+export function dispatchWaveRule(profile: DispatchProfile, waveNumber: number): DispatchWaveRule | undefined {
+  if (!dispatchWaveRecovery(profile, waveNumber)) return profile.normalWaves[waveNumber - 1];
+  return {
+    number: waveNumber,
+    radiusMeters: profile.recovery.radiusMeters!,
+    recipients: profile.normalWaves[profile.normalWaves.length - 1].recipients,
+    minimumAcceptancePercent: 0,
+    minimumCompletionPercent: 0,
+    maximumConsecutiveDeclines: 999,
+  };
+}
+
+export function dispatchWaveDuration(profile: DispatchProfile, waveNumber: number) {
+  return dispatchWaveRecovery(profile, waveNumber) ? profile.recovery.durationSeconds! : profile.waveDurationSeconds;
 }

@@ -25,7 +25,9 @@ export function createStagingDispatchCreator(options:{db:Pick<DynamoDBDocumentCl
   const orderId=next.orderId;
   if(!quoteEntityIdValid(orderId)||next.PK!=='ORDER#'+orderId||keys.PK!==next.PK)throw Error('INVALID_DISPATCH_STREAM_ORDER');
   const states=[next.status,next.orderStatus].filter(v=>v!==undefined);
-  if(!states.length||states.some(s=>s!=='ready_for_pickup')||[prior.status,prior.orderStatus].includes('ready_for_pickup'))return {skipped:true,reason:'NOT_INITIAL_READY_TRANSITION'};
+  const resumed=prior.exceptionCancellation?.state==='REQUESTED'&&next.exceptionCancellation?.state==='DECLINED';
+  if(next.exceptionCancellation?.state==='REQUESTED')return {skipped:true,reason:'ORDER_CANCELLATION_PENDING'};
+  if(!states.length||states.some(s=>s!=='ready_for_pickup')||([prior.status,prior.orderStatus].includes('ready_for_pickup')&&!resumed))return {skipped:true,reason:'NOT_INITIAL_READY_TRANSITION'};
   if(next.financialSearch?.reviewStatus==='REQUIRED'||next.deliveryJobId!=null)return {skipped:true,reason:'EXISTING_SEARCH'};
   if(next.financialRelease!=null||(Array.isArray(next.excludedDrivers)&&next.excludedDrivers.length))throw Error('UNIFIED_REASSIGNMENT_NOT_READY');
   const branchId=next.storeId??next.businessId;

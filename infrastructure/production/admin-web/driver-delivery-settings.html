@@ -1,7 +1,35 @@
 <!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>خريطة السائق والتوصيل</title><link rel="stylesheet" href="/portal.css">
-<script src="/config.js"></script><script src="/assets/js/auth-utils.js"></script></head>
+<script src="/config.js"></script><script src="/assets/js/auth-utils.js"></script><style id="delivery-review-styles">
+#delivery-ops-changes { display:grid; gap:1rem; margin-block-start:1.25rem; }
+#delivery-ops-changes .delivery-review-card { min-inline-size:0; padding:clamp(.875rem,2vw,1.25rem); border:1px solid #dbe4f0; border-radius:1rem; background:#fff; overflow-wrap:anywhere; }
+#delivery-ops-changes .delivery-review-heading { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:.5rem 1rem; }
+#delivery-ops-changes .delivery-review-heading h3 { flex:1 1 12rem; margin:0; font-size:1.05rem; }
+#delivery-ops-changes .delivery-review-status { padding:.15rem .7rem; border-radius:999px; background:#edf2f8; color:#304b6b; font-size:.875rem; font-weight:700; }
+#delivery-ops-changes .delivery-review-status[data-status="PENDING"] { background:#fff1cd; color:#69470d; }
+#delivery-ops-changes .delivery-review-status[data-status="APPROVED"] { background:#e7f5ec; color:#225f3d; }
+#delivery-ops-changes .delivery-review-status[data-status="REJECTED"] { background:#fbeaea; color:#842c32; }
+#delivery-ops-changes time { display:block; color:#52647d; font-size:.85rem; margin-block-start:.25rem; }
+#delivery-ops-changes .delivery-review-comparison { inline-size:100%; min-inline-size:0; border-collapse:separate; border-spacing:0; margin-block:1rem; font-size:.93rem; text-align:start; }
+#delivery-ops-changes .delivery-review-comparison th,
+#delivery-ops-changes .delivery-review-comparison td { padding:.55rem .45rem; border-block-end:1px solid #e6ebf3; vertical-align:top; text-align:start; white-space:normal; }
+#delivery-ops-changes .delivery-review-comparison thead th { background:#eef3fa; }
+#delivery-ops-changes .delivery-review-comparison tbody td:last-child { font-weight:700; }
+#delivery-ops-changes details { margin-block:.875rem 0; }
+#delivery-ops-changes summary { color:#062b67; font-weight:700; cursor:pointer; }
+#delivery-ops-changes .delivery-review-details { display:grid; gap:.875rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); margin-block:.75rem; }
+#delivery-ops-changes .delivery-review-details > div { background:#f5f8fc; border-radius:.75rem; padding:.75rem; }
+#delivery-ops-changes h4 { margin:0 0 .5rem; font-size:.95rem; }
+#delivery-ops-changes dl { display:grid; gap:.25rem .5rem; grid-template-columns:minmax(0,1fr) minmax(0,auto); margin:0; font-size:.875rem; }
+#delivery-ops-changes dd { margin:0; font-weight:600; text-align:end; }
+#delivery-ops-changes .delivery-review-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; border-block-start:1px solid #e6ebf3; padding-block-start:.85rem; margin-block-start:1rem; }
+#delivery-ops-changes .delivery-review-actions button { margin:0; }
+#delivery-ops-changes .delivery-review-actions .delivery-review-reject { border:1px solid #bac9db; background:#fff; color:#062b67; }
+#delivery-ops-changes .delivery-review-actions [role="status"] { flex-basis:100%; margin:0; }
+#delivery-ops-changes .delivery-review-actions [role="status"]:empty { display:none; }
+</style>
+</head>
 <body><main><h1>خريطة السائق والتوصيل</h1>
-<section id="driver-map-settings"></section><section id="delivery-operations"><h2>الطلب والتوصيل — المهل وحدود التشغيل</h2><p>التعديل المعتمد يسري على عروض السعر والعروض ونوافذ البحث الجديدة. المهل الصادرة تبقى محفوظة، ولا يفعّل هذا القسم المالية أو يلغي الطلب أو يفك أموالًا عند انتهاء البحث.</p><p id="delivery-ops-message" role="status" aria-live="polite"></p><p id="delivery-ops-version"></p><button id="delivery-ops-reload" type="button">تحديث إعدادات التشغيل</button><form id="delivery-ops-form" hidden><div class="fields"><label>حسابات السعر الجديدة لكل مستخدم/دقيقة<input id="delivery-ops-quoteMaxPerCustomerPerMinute" type="number" step="1" required></label><label>صلاحية عرض السائق — ثانية<input id="delivery-ops-driverOfferTtlSeconds" type="number" step="1" required></label><label>أقصى عمر للموقع — ثانية<input id="delivery-ops-driverPositionMaxAgeSeconds" type="number" step="1" required></label><label>نافذة البحث البديل — ثانية<input id="delivery-ops-reassignmentWindowSeconds" type="number" step="1" required></label><label>أقصى عدد موجات لكل نافذة بحث مالي<input id="delivery-ops-maximumWaves" type="number" step="1" required></label></div><div id="delivery-ops-dispatch" hidden></div><label>سبب التعديل<textarea id="delivery-ops-reason" minlength="5" maxlength="300" required></textarea></label><button id="delivery-ops-submit" type="submit" class="primary">حفظ الإعدادات</button></form><p>تعذر البحث يحفظ الطلب للمراجعة. لا يعني ذلك إلغاءً أو تحرير تمويل، ولا ينفذ قرار معالجة من هذه الإعدادات.</p><div class="table-wrap"><table><thead><tr><th>القيم المقترحة</th><th>السبب</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody id="delivery-ops-changes"></tbody></table></div></section></main>
-<script src="/settings-driver-map-329.js"></script><script src="/settings-delivery-operations.js"></script></body></html>
+<section id="driver-map-settings"></section><section id="delivery-operations"><h2>الطلب والتوصيل — المهل وحدود التشغيل</h2><p>التعديل المعتمد يسري على عروض السعر والعروض ونوافذ البحث الجديدة. المهل الصادرة تبقى محفوظة، ولا يفعّل هذا القسم المالية أو يلغي الطلب أو يفك أموالًا عند انتهاء البحث.</p><p id="delivery-ops-message" role="status" aria-live="polite"></p><p id="delivery-ops-version"></p><button id="delivery-ops-reload" type="button">تحديث إعدادات التشغيل</button><form id="delivery-ops-form" hidden><div class="fields"><label>حسابات السعر الجديدة لكل مستخدم/دقيقة<input id="delivery-ops-quoteMaxPerCustomerPerMinute" type="number" step="1" required></label><label>صلاحية عرض السائق — ثانية<input id="delivery-ops-driverOfferTtlSeconds" type="number" step="1" required></label><label>أقصى عمر للموقع — ثانية<input id="delivery-ops-driverPositionMaxAgeSeconds" type="number" step="1" required></label><label>نافذة البحث البديل — ثانية<input id="delivery-ops-reassignmentWindowSeconds" type="number" step="1" required></label><label>أقصى عدد موجات لكل نافذة بحث مالي<input id="delivery-ops-maximumWaves" type="number" step="1" required></label></div><div id="delivery-ops-dispatch" hidden></div><label>سبب التعديل<textarea id="delivery-ops-reason" minlength="5" maxlength="300" required></textarea></label><button id="delivery-ops-submit" type="submit" class="primary">حفظ الإعدادات</button></form><p>تعذر البحث يحفظ الطلب للمراجعة. لا يعني ذلك إلغاءً أو تحرير تمويل، ولا ينفذ قرار معالجة من هذه الإعدادات.</p><div id="delivery-ops-changes" aria-label="طلبات تعديل إعدادات التوصيل"></div></section></main>
+<script src="/settings-driver-map-329.js"></script><script src="/settings-delivery-operations.js?v=delivery-review-cards-20261203"></script></body></html>

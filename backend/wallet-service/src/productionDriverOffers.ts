@@ -109,10 +109,11 @@ export function createProductionDriverOffers({authenticate,read,respond,readOrde
       if(action==='trip' && (code?.startsWith('FULL_CASH_')||code==='COD_RETURN_CONFLICT')) {
         return fail(409,'TRIP_UPDATE_CONFLICT','تعذر تأكيد حالة الطلب. حدّث الطلب وأعد المحاولة.');
       }
+      if(code==='DRIVER_APPROVED_PHOTO_REQUIRED') return fail(403,code,'ارفع صورة شخصية وانتظر اعتمادها قبل قبول الطلبات.');
       if(code==='INSUFFICIENT_BALANCE') return fail(409,code,'الرصيد غير كافٍ لتأكيد العرض.');
       if(code==='DRIVER_WALLET_UNAVAILABLE') return fail(409,code,'محفظة السائق غير متاحة.');
       if(code==='FINANCIAL_ACCEPTANCE_CONFLICT') return fail(409,code,'تغيّرت حالة العرض أو انتهت مدته.');
-      if(code==='FINANCIAL_PUSH_NOT_ALLOWED'||code==='FINANCIAL_OFFER_NOT_AVAILABLE'||
+      if(code==='DRIVER_OFFER_ORDER_UNAVAILABLE'||code==='FINANCIAL_DELIVERY_PROOF_REQUIRED'||code==='FINANCIAL_PUSH_NOT_ALLOWED'||code==='FINANCIAL_OFFER_NOT_AVAILABLE'||
           code==='FINANCE_ROLLOUT_OUT_OF_SCOPE') return fail(409,'FINANCIAL_OFFER_NOT_AVAILABLE','العرض غير متاح.');
       return fail(503,'FINANCIAL_ACCEPTANCE_UNAVAILABLE','تعذر تأكيد حالة العرض. أعد المحاولة.');
     }

@@ -27,6 +27,18 @@ test('replay is stable; changed contents with same request id rejected and stale
  await assert.rejects(call(f,editor(),{...body,reason:'سبب مختلف'}),/REQUEST_ID_CONFLICT/);
  await assert.rejects(call(f,owner,{...decision(r,'ACCEPT_AGREEMENT'),draftVersion:99}),/VERSION_OR_STATE/);
 });
+test('staging writes the due pointer atomically with the agreement notice',async()=>{
+ const f=fixture();f.ctx.stagingNoticeQueue=true;
+ const {stagingPointer,stagingOutbox}=require('../commercial-notices');
+ await call(f,editor(),save());
+ const row=f.get(S,{pk:'AGREEMENT_NOTICE#contract',sk:'NOTICE#1'}),pointer=stagingPointer(row);
+ const transaction=f.commands.find(command=>command.constructor.name==='TransactWriteCommand').input.TransactItems;
+ assert.deepEqual(transaction.find(item=>item.Put?.TableName===stagingOutbox).Put.Item,pointer);
+ assert.deepEqual(transaction.find(item=>item.Put?.Item.pk===row.pk).Put.Item,row);
+ const blocked=fixture();blocked.ctx.stagingNoticeQueue=true;blocked.break();
+ await assert.rejects(call(blocked,editor(),save()),/TRANSACTION|CONFLICT|simulated/i);
+ assert.equal(blocked.get(S,{pk:row.pk,sk:row.sk}),undefined);
+});
 test('new agreements cannot embed discount participation policies',async()=>{const f=fixture(),v=values();v.allowedFundingPolicyIds=['promo'];await assert.rejects(call(f,editor(),save(v)),/FUNDING_SEPARATE_FROM_AGREEMENT/);});
 test('multi-branch owner consent fences sibling ownership and closing lifecycle',async()=>{
  const f=fixture(),v=values();v.scope='MERCHANT';const body=save(v);body.businessIds=['branch','sibling'];const r=await call(f,editor(),body);

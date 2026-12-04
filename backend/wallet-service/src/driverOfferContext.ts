@@ -3,6 +3,8 @@ import {dispatchRegionTables} from './checkoutTables';
 const workRegions=require('../../shared/driver-work-region-311');
 const vehicleRegistry=require('../../shared/driver-vehicles-308');
 import {buildFullCashOffer} from './fullCashOffer';
+import {validateDispatchCycle} from './dispatchCycle';
+import {dispatchWaveRecovery} from './dispatchPolicy';
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
 import { AdminGetUserCommand, CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { createStagingDriverOfferOrderReader } from './driverOfferOrderReader';
@@ -144,6 +146,9 @@ export function createStagingDriverOfferContext(options: {
     async prepare(value: unknown) {
       const r = await references(value);
       const {request,order,assignment,driver,position,policy,bundle,subjectId,observed} = r;
+      const cycle = assignment.dispatchCycle ? validateDispatchCycle(assignment.dispatchCycle) : null;
+      const recovery = cycle?.engine === 'FINANCIAL' ? dispatchWaveRecovery(cycle.policy.values.dispatch!.profiles.FINANCIAL, request.waveNumber) : null;
+      if (recovery && order.settlementModel !== 'FULL_CASH_AT_DELIVERY_V1') return fail('DRIVER_OFFER_ASSIGNMENT_UNAVAILABLE');
       const point = {latitude:position.lat,longitude:position.lng};
       const [pickupRoute,deliveryRoute] = await Promise.all([
         router.getRoute(point,order.snapshot.branchPoint),router.getRoute(order.snapshot.branchPoint,order.snapshot.customerPoint)
@@ -154,7 +159,7 @@ export function createStagingDriverOfferContext(options: {
         driver:{id:request.driverId,subjectId,vehicleType:driver.vehicleType,positionVersion:observed,point,
           observedAt:position.locationUpdatedAt,expiresAt:new Date(Math.min(observed+positionMaxAgeSeconds*1000,...(vehicleRegistry.enforce(driver)&&vehicleRegistry.eligibility(driver,now()).validUntil?[Date.parse(vehicleRegistry.eligibility(driver,now()).validUntil)]:[]))).toISOString()},
         order:order.snapshot,policy:{version:policy.version,rules:bundle.driverRules},pickupRoute,deliveryRoute,
-        at:new Date(now()).toISOString(),ttlSeconds:offerTtlSeconds});
+        at:new Date(now()).toISOString(),ttlSeconds:offerTtlSeconds,...(recovery ? {dispatchRecovery:recovery} : {})});
       return copy({offer:order.settlementModel==='FULL_CASH_AT_DELIVERY_V1'?buildFullCashOffer({schemaVersion:3,base:offer.source,deliveryFunding:order.deliveryFunding??null}):order.deliveryFunding?buildDeliveryFundedOffer({schemaVersion:2,base:offer.source,deliveryFunding:order.deliveryFunding}):offer,waveNumber:request.waveNumber,guards:r.guards});
     }
   });

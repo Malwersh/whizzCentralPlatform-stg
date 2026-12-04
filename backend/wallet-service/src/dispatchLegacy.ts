@@ -8,6 +8,7 @@ import {validateDispatchCycle} from './dispatchCycle';
 import {composeDispatchTransaction} from './dispatchTransaction';
 import {strongGet,exactCheck,updateChecked,detach,equal,FinancialRow as Row} from './driverFinancialTransaction';
 import {quoteEntityIdValid,quoteHash} from './deliveryQuoteRecord';
+import {offerWasWithdrawn} from './driverOfferOrderReader';
 const {isDriverApproved}=require('../../../lambda/WaveSystem_StartWave/driver_eligibility');
 const {FINANCIAL_FIELDS}=require('../../order-service/legacy-order-policy');
 const T={jobs:'WizzDispatchJobs_staging',orders:'WizzOrders',offers:'WaveOffers_staging',drivers:'WhizzDrivers_staging',live:'WizzDriverLiveState_staging',locks:'staging-AccountDeletion',holds:'staging-Holds',wallets:'staging-Wallets'};
@@ -134,6 +135,7 @@ export function createStagingLegacyResponses(options:{db:Pick<DynamoDBDocumentCl
   const previous=receipt();if(action!=='DECLINE'&&previous)return previous;if(action==='DECLINE'&&offer.responseStatus==='rejected')return resumeDecline(offer);
   if(offer.responseStatus!=='pending'||offer.isWinner!==false||!date(offer.expiresAt)||Date.parse(offer.expiresAt)<=now())return bad('LEGACY_OFFER_EXPIRED');
   const bound=await coordinator.responseFence({orderId:input.orderId,assignmentId:offer.dispatchJobId,waveNumber:input.waveNumber});
+  if(offerWasWithdrawn(bound.order.dispatchOfferBlockedThrough,offer.sentAt))return bad('LEGACY_OFFER_EXPIRED');
   if(bound.cycle.engine!=='LEGACY'||offer.legacyOrderDigest!==orderDigest(bound.order)||!bound.wave.driverIds.includes(actor.driverId))return bad('LEGACY_ENGINE_REQUIRED');validateOffer(offer,bound.intent,bound.cycle,actor.driverId);
   const refs=await driverReferences(db,actor.driverId,actor.subjectId,bound.cycle.policy.values.dispatch!.profiles.LEGACY.positionMaxAgeSeconds,now(),action==='DECLINE'?undefined:bound.job.restaurantRegionId,input.waveNumber,action==='DECLINE'),at=iso(now());
   refs.guards.push(...await sourceBranchGuards(db,offer,bound.job.restaurantId));

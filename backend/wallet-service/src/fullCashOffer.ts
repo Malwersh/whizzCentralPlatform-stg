@@ -37,7 +37,8 @@ export function buildFullCashOffer(value: unknown) {
   const snapshot = prepareFullCashOrderSnapshot({ order: baseOffer.source.order, deliveryFunding: r.deliveryFunding });
   const settlement = prepareFullCashSettlement({ settlementSchemaVersion: 1,
     base: { ...baseOffer.source.order.allocation, driverEarning: baseOffer.calculation.driverEarning },
-    deliveryFunding: snapshot.deliveryFunding });
+    deliveryFunding: snapshot.deliveryFunding,
+    ...(baseOffer.calculation.recoveryBonus ? { recoveryBonus: baseOffer.calculation.recoveryBonus } : {}) });
   const body = { schemaVersion: 3, kind: 'DRIVER_FULL_CASH_OFFER', settlementModel: FULL_CASH_SETTLEMENT_MODEL,
     baseOffer, financialSnapshot: snapshot, settlement };
   return freeze({ ...body, digest: quoteHash(body) });
