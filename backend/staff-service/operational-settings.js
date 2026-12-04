@@ -42,7 +42,8 @@ async function route(ctx,actor,method,path,input){
   return {status:'SAVED',current:next};
  }
  if(method==='POST'&&path==='/staff/settings/account-deletion/request'){
-  requireAction('request');recent(claims);
+  requireAction('request');
+  if(settingsSpec?.requiresRecentAuth!==false)recent(claims);
   const values=validateValues(input.values);if(typeof input.reason!=='string'||input.reason.trim().length<5||input.reason.length>300)throw fail('REASON_REQUIRED');
   const current=await read('CURRENT');if(!current||input.baseVersion!==current.version)throw fail('VERSION_OR_STATE_CONFLICT',409);
   const id=randomUUID(),now=new Date().toISOString(),change={pk:settingsPk,sk:'CHANGE#'+id,changeId:id,status:'PENDING',requestedBy:actor.employeeId,baseVersion:current.version,values,reason:input.reason.trim(),createdAt:now,expiresAt:Math.floor(Date.now()/1000)+86400};
@@ -53,14 +54,16 @@ async function route(ctx,actor,method,path,input){
   await db.send(new TransactWriteCommand({TransactItems:[guard(actor),{ConditionCheck:{TableName:table,Key:{pk:settingsPk,sk:'CURRENT'},ConditionExpression:'#v = :v',ExpressionAttributeNames:{'#v':'version'},ExpressionAttributeValues:{':v':current.version}}},{Put:{TableName:table,Item:change,ConditionExpression:'attribute_not_exists(sk)'}},audit(actor.employeeId,actionPrefix+'_SETTINGS_REQUESTED',current,change,id)]}));return {changeId:id,status:'PENDING'};
  }
  if(method==='POST'&&['/staff/settings/account-deletion/approve','/staff/settings/account-deletion/reject'].includes(path)){
-  requireAction('approve');recent(claims);
+  requireAction('approve');
+  if(settingsSpec?.requiresRecentAuth!==false)recent(claims);
   if(typeof input.changeId!=='string'||!/^[a-f0-9-]{36}$/.test(input.changeId))throw fail('INVALID_CHANGE');
   const change=await read('CHANGE#'+input.changeId);
   if(!change||change.status!=='PENDING'||change.expiresAt<=Math.floor(Date.now()/1000))throw fail('CHANGE_NOT_PENDING',409);
   const requester=await employee(change.requestedBy);if(!requester||!can(requester,'request'))throw fail('REQUESTER_PERMISSION_REVOKED',403);
   const current=await read('CURRENT');if(!current||current.version!==change.baseVersion)throw fail('VERSION_OR_STATE_CONFLICT',409);
-  if(!direct()&&change.requestedBy===actor.employeeId&&!settingsSpec?.canSaveDirect?.(actor,current.values,change.values))throw fail('SELF_APPROVAL_FORBIDDEN',403);
   const approve=path.endsWith('/approve'),now=new Date().toISOString();
+  const ownApprovalAllowed=approve&&settingsSpec?.canApproveOwn?.(actor);
+  if(!direct()&&change.requestedBy===actor.employeeId&&!ownApprovalAllowed&&!settingsSpec?.canSaveDirect?.(actor,current.values,change.values))throw fail('SELF_APPROVAL_FORBIDDEN',403);
   if(!approve&&(typeof input.reason!=='string'||input.reason.trim().length<5||input.reason.length>300))throw fail('REASON_REQUIRED');
   const next={pk:settingsPk,sk:'CURRENT',version:current.version+1,policyVersion:randomUUID(),values:validateValues(change.values),approvedBy:actor.employeeId,requestedBy:requester.employeeId,approvedAt:now,effectiveFor:'NEW_REQUESTS',...(!settingsSpec?{refundMethods:['WALLET_TRANSFER','MANUAL_ZAIN_CASH'],mandatoryWaitingDays:0}:{})};
   const result={...change,status:approve?'APPROVED':'REJECTED',reviewedBy:actor.employeeId,reviewedAt:now,...(!approve?{rejectionReason:input.reason.trim()}:{policyVersion:next.policyVersion})};

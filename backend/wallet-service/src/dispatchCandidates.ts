@@ -7,6 +7,8 @@ const {PRODUCTION_SNAPSHOT_TABLE}=require('../../driver-performance-projection/b
 const {dispatchWaveSK}=require('../../src/utils/dispatch-cycle-keys');
 import {DynamoDBDocumentClient,ScanCommand,GetCommand} from '@aws-sdk/lib-dynamodb';
 import {validateDispatchCycle} from './dispatchCycle';
+import {dispatchWaveRule,dispatchWaveRecovery} from './dispatchPolicy';
+import {BoundRoadRoute} from './roadRouting';
 import {createStagingDriverOfferOrderReader} from './driverOfferOrderReader';
 import {strongGet,equal,FinancialRow as Row} from './driverFinancialTransaction';
 import {quoteEntityIdValid,quoteCanonical} from './deliveryQuoteRecord';
@@ -17,11 +19,11 @@ const fail=():never=>{throw Error('DISPATCH_CANDIDATES_UNAVAILABLE');};
  * New-cycle readers finish all bounded pages, fail closed, then strongly hydrate
  * current state/profile before applying the captured rule. No offers or money.
  */
-export function createStagingDispatchCandidates(options:{db:Pick<DynamoDBDocumentClient,'send'>;now?:()=>number;enableDeliveryFunding?:boolean;enableFullCash?:boolean;performanceMode?:'OFF'|'SHADOW'|'ENFORCE'}) {
+export function createStagingDispatchCandidates(options:{db:Pick<DynamoDBDocumentClient,'send'>;now?:()=>number;enableDeliveryFunding?:boolean;enableFullCash?:boolean;performanceMode?:'OFF'|'SHADOW'|'ENFORCE';router?:{getRoute(origin:unknown,destination:unknown):Promise<BoundRoadRoute>}}) {
  const {db}=options,now=options.now??Date.now;
  const tables=financialDispatchTables(),production=isFinancialOrderProduction(process.env);
  return async(input:{job:Row;intent:Row})=>{
-  const {job,intent}=input,c=validateDispatchCycle(job.dispatchCycle),profile=c.policy.values.dispatch!.profiles[c.engine],rule=profile.normalWaves[intent.waveNumber-1];
+  const {job,intent}=input,c=validateDispatchCycle(job.dispatchCycle),profile=c.policy.values.dispatch!.profiles[c.engine],rule=dispatchWaveRule(profile,intent.waveNumber),recovery=dispatchWaveRecovery(profile,intent.waveNumber);
   if(job.dispatchJobId!==c.assignmentId||job.orderId!==c.orderId||job.status!=='searching'||intent.cycleDigest!==c.digest||intent.cycleId!==c.id||job.dispatchTransition?.id!==intent.intentId||!equal(intent.rule,rule)||!rule||Date.parse(intent.waveDeadline)<=now()||!['LEASED','APPLIED'].includes(intent.state))return fail();
   let point:Row,regionId:string;
   if(c.engine==='FINANCIAL'){const order=await createStagingDriverOfferOrderReader({db,enableDeliveryFunding:options.enableDeliveryFunding,enableFullCash:options.enableFullCash}).read({orderId:c.orderId,branchId:job.restaurantId});point=order.snapshot.branchPoint;regionId=order.snapshot.zoneId;}
@@ -32,7 +34,7 @@ export function createStagingDispatchCandidates(options:{db:Pick<DynamoDBDocumen
   const capturedPerformance=c.policy.values.dispatch!.performanceMode;
   if(capturedPerformance==='VERIFIED_SNAPSHOT_V1'&&configuredPerformanceMode!=='ENFORCE')return fail();
   // Explicit deployment cutover replaces the obsolete source, retaining all captured thresholds.
-  const performanceMode=configuredPerformanceMode;
+  const performanceMode=recovery?'OFF':configuredPerformanceMode;
   const performanceTable=production ? process.env.DRIVER_PERFORMANCE_TABLE : PERFORMANCE_TABLE;
   if (production && performanceMode!=='OFF' && performanceTable!==PRODUCTION_SNAPSHOT_TABLE) return fail();
   const shadow={checked:0,current:0,different:0,pending:0},pendingPerformance=new Set<string>();
@@ -79,17 +81,27 @@ export function createStagingDispatchCandidates(options:{db:Pick<DynamoDBDocumen
     if(['metricsSnapshot_acceptanceRate','metricsSnapshot_completionRate','metricsSnapshot_responseRate'].some(k=>state[k]!=null&&(!Number.isFinite(state[k])||state[k]<0||state[k]>1)))continue;
     if(['metricsSnapshot_totalTrips','metricsSnapshot_consecutiveRejections'].some(k=>state[k]!=null&&(!Number.isSafeInteger(state[k])||state[k]<0)))continue;
     if(state.rating!=null&&(!Number.isFinite(state.rating)||state.rating<0||state.rating>5))continue;
-    if(profile.newDriverExemption.missingHistory==='NOT_EXEMPT'&&!(state.metricsSnapshot_totalTrips!=null&&state.metricsSnapshot_totalTrips<profile.newDriverExemption.belowCompletedTrips)&&[state.metricsSnapshot_acceptanceRate,state.metricsSnapshot_completionRate,state.metricsSnapshot_consecutiveRejections].some(v=>v==null))continue;
+    if(!recovery&&profile.newDriverExemption.missingHistory==='NOT_EXEMPT'&&!(state.metricsSnapshot_totalTrips!=null&&state.metricsSnapshot_totalTrips<profile.newDriverExemption.belowCompletedTrips)&&[state.metricsSnapshot_acceptanceRate,state.metricsSnapshot_completionRate,state.metricsSnapshot_consecutiveRejections].some(v=>v==null))continue;
     live.push(state);
    }
    return live;
   }
   const selector=createDriverSelection({console:{log(){},warn(){},error(){}},MAX_DISTANCE_KM:20,queryDriversByRegion:()=>read(workRegions.enforced()),queryAllAvailableDrivers:()=>read(true)});
-  const thresholds={MIN_ACCEPTANCE_RATE:rule.minimumAcceptancePercent/100,MIN_COMPLETION_RATE:rule.minimumCompletionPercent/100,MAX_CONSECUTIVE_REJECTIONS:rule.maximumConsecutiveDeclines,MAX_DISTANCE_KM:rule.radiusMeters/1000,NEW_DRIVER_BELOW_TRIPS:profile.newDriverExemption.belowCompletedTrips,MISSING_HISTORY:profile.newDriverExemption.missingHistory,REOFFER_FROM_WAVE:profile.repeatOffers.reofferFromWave??Number.MAX_SAFE_INTEGER,STRICT_COORDINATES:true,DETERMINISTIC_TIES:true};
-  const candidates:Row[]=await selector.getQualifiedDrivers({...job,restaurantLat:point.latitude,restaurantLng:point.longitude,restaurantRegionId:regionId},[...excluded],[...excluded],[...previouslyOffered],rule.recipients==='ALL',false,intent.waveNumber,thresholds);
+  const thresholds={MIN_ACCEPTANCE_RATE:rule.minimumAcceptancePercent/100,MIN_COMPLETION_RATE:rule.minimumCompletionPercent/100,MAX_CONSECUTIVE_REJECTIONS:rule.maximumConsecutiveDeclines,MAX_DISTANCE_KM:rule.radiusMeters/1000,NEW_DRIVER_BELOW_TRIPS:profile.newDriverExemption.belowCompletedTrips,MISSING_HISTORY:recovery?'LEGACY_COMPAT':profile.newDriverExemption.missingHistory,REOFFER_FROM_WAVE:profile.repeatOffers.reofferFromWave??Number.MAX_SAFE_INTEGER,STRICT_COORDINATES:true,DETERMINISTIC_TIES:true};
+  const candidates:Row[]=await selector.getQualifiedDrivers({...job,restaurantLat:point.latitude,restaurantLng:point.longitude,restaurantRegionId:regionId},[...excluded],[...excluded],[...previouslyOffered],rule.recipients==='ALL',Boolean(recovery)&&workRegions.enforced(),intent.waveNumber,thresholds);
   if(rule.recipients==='ALL'&&candidates.length>25)throw Error('DISPATCH_ALL_REQUIRES_PAGED_EXECUTOR');
   if(performanceMode==='ENFORCE'&&!candidates.length&&pendingPerformance.size)throw Error('DISPATCH_PERFORMANCE_REFRESH_PENDING');
   if(performanceMode==='SHADOW')console.info('DRIVER_PERFORMANCE_SHADOW',shadow);
-  return candidates.slice(0,rule.recipients==='ALL'?candidates.length:rule.recipients).map(r=>r.driverId);
+  const selected=candidates.slice(0,rule.recipients==='ALL'?candidates.length:rule.recipients);
+  if (!recovery || !selected.length) return selected.map(row => row.driverId);
+  const router = options.router;
+  if (!router) return fail();
+  const routed = await Promise.all(selected.map(async row => ({
+    driverId: row.driverId,
+    eta: (await router.getRoute({ latitude: row.lat, longitude: row.lng }, point)).route.durationSeconds,
+  })));
+  return routed.filter(row => row.eta <= recovery.maximumPickupEtaSeconds)
+    .sort((left, right) => left.eta - right.eta)
+    .map(row => row.driverId);
  };
 }

@@ -22,6 +22,7 @@ var deliveryOperationsPolicy_exports = {};
 __export(deliveryOperationsPolicy_exports, {
   OPERATIONS_LIMITS: () => OPERATIONS_LIMITS,
   OPERATIONS_PK: () => OPERATIONS_PK,
+  dispatchValuesForOrder: () => dispatchValuesForOrder,
   validateOperationsSnapshot: () => validateOperationsSnapshot,
   validateOperationsValues: () => validateOperationsValues
 });
@@ -41,7 +42,7 @@ function integer(value, min, max) {
 }
 function validateDispatchPolicy(value) {
   const root = object(value, ["schemaVersion", "performanceMode", "profiles"]);
-  if (root.schemaVersion !== 2 || !["LEGACY_METRICS","VERIFIED_SNAPSHOT_V1"].includes(root.performanceMode)) return invalid();
+  if (root.schemaVersion !== 2 || !["LEGACY_METRICS", "VERIFIED_SNAPSHOT_V1"].includes(root.performanceMode)) return invalid();
   const profiles = object(root.profiles, ["LEGACY", "FINANCIAL"]);
   for (const engine of ["LEGACY", "FINANCIAL"]) {
     const p = object(profiles[engine], ["normalWaves", "offerTtlSeconds", "waveDurationSeconds", "totalDispatchSeconds", "reassignmentWindowSeconds", "positionMaxAgeSeconds", "newDriverExemption", "repeatOffers", "recovery"]);
@@ -69,7 +70,8 @@ function validateDispatchPolicy(value) {
     if (repeat.reofferFromWave !== null) integer(repeat.reofferFromWave, 1, p.normalWaves.length);
     if (repeat.excludeUnassignedDrivers !== true || repeat.policy !== "LEGACY_COMPAT") return invalid();
     const recovery = object(p.recovery, ["enabled", "radiusMeters", "boostBasisPoints", "maximumPickupEtaSeconds", "durationSeconds", "budgetMinor", "legacyReference"]);
-    if (recovery.enabled !== false) return invalid();
+    if (typeof recovery.enabled !== "boolean") return invalid();
+    if (recovery.enabled && (engine !== "FINANCIAL" || p.normalWaves.length !== 4 || recovery.radiusMeters === null || recovery.boostBasisPoints === null || recovery.boostBasisPoints === 0 || recovery.maximumPickupEtaSeconds === null || recovery.durationSeconds === null || recovery.budgetMinor === null || recovery.budgetMinor < 1e3)) return invalid();
     for (const [field, min, max] of [["radiusMeters", 1, 5e4], ["boostBasisPoints", 0, 1e4], ["maximumPickupEtaSeconds", 1, 7200], ["durationSeconds", 1, 1800], ["budgetMinor", 0, Number.MAX_SAFE_INTEGER]])
       if (recovery[field] !== null) integer(recovery[field], min, max);
     if (recovery.legacyReference !== null) {
@@ -107,10 +109,20 @@ function validateOperationsSnapshot(input) {
   if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).sort().join(",") !== "values,version" || !Number.isSafeInteger(input.version) || input.version < 0) throw Error("DELIVERY_OPERATIONS_UNAVAILABLE");
   return { version: input.version, values: validateOperationsValues(input.values) };
 }
+function dispatchValuesForOrder(values, supportsRecovery) {
+  const dispatch = values.dispatch;
+  if (!dispatch || supportsRecovery || !dispatch.profiles.FINANCIAL.recovery.enabled) return values;
+  const financial = dispatch.profiles.FINANCIAL;
+  return { ...values, dispatch: { ...dispatch, profiles: {
+    ...dispatch.profiles,
+    FINANCIAL: { ...financial, recovery: { ...financial.recovery, enabled: false } }
+  } } };
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   OPERATIONS_LIMITS,
   OPERATIONS_PK,
+  dispatchValuesForOrder,
   validateOperationsSnapshot,
   validateOperationsValues
 });

@@ -8,6 +8,14 @@
     "PushRoleName": {
       "Type": "String"
     },
+    "IndexedDeliveryEnabled": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "true",
+        "false"
+      ]
+    },
     "DeliveryEnabled": {
       "Type": "String",
       "Default": "false",
@@ -18,6 +26,14 @@
     }
   },
   "Conditions": {
+    "IndexedDeliveryEnabled": {
+      "Fn::Equals": [
+        {
+          "Ref": "IndexedDeliveryEnabled"
+        },
+        "true"
+      ]
+    },
     "DeliveryEnabled": {
       "Fn::Equals": [
         {
@@ -310,7 +326,13 @@
           {
             "Id": "StaffCommercialNotices",
             "Arn": "arn:aws:lambda:us-east-1:699561669180:function:staging-wizz-staff-service",
-            "Input": "{\"action\": \"commercial_notice_tick\"}"
+            "Input": {
+              "Fn::If": [
+                "IndexedDeliveryEnabled",
+                "{\"action\": \"commercial_notice_due_tick\"}",
+                "{\"action\": \"commercial_notice_tick\"}"
+              ]
+            }
           }
         ]
       }

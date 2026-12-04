@@ -35,3 +35,68 @@ test('completion outbox counts delivery and creates one driver notice',async()=>
  assert.equal(f.get('WizzDriverPerformanceMetrics_staging',{PK:'DRIVER#driver1',SK:'METRICS'}).financialCompletedCount,1);
  assert.equal([...f.rows.values()].filter(x=>x.financialEventKind==='COD_COMPLETION_OUTBOX').length,1);
 });
+
+
+test('expired offers reach wave five and the same driver can accept and settle the bonus once', async () => {
+ const {fixture} = require('./helpers/dispatch-cycle-fixture.cjs');
+ const {route} = require('./helpers/driver-offer-fixture.cjs');
+ const {createStagingDispatchCycleStore} = require('../dist/dispatchCycleStore');
+ const {createStagingDispatchFinancialHost} = require('../dist/dispatchLegacyHost');
+ const {createStagingPinnedFinancialRunner} = require('../dist/dispatchWaveExecutor');
+ const {createFullCashCompletion} = require('../dist/fullCashCompletion');
+ const {ScanCommand} = require('@aws-sdk/lib-dynamodb');
+ const f = fixture('FINANCIAL', {enableFullCash:true});
+ const key = {PK:'ORDER#order1', SK:'META'};
+ const limits = f.get('staging-PlatformStaff', {pk:'OPERATIONAL_SETTINGS#DELIVERY_OPERATIONS',sk:'CURRENT'});
+ Object.assign(limits.values.dispatch.profiles.FINANCIAL.recovery, {
+  enabled:true, radiusMeters:30000, boostBasisPoints:2500, maximumPickupEtaSeconds:1200,
+  durationSeconds:60, budgetMinor:3000000,
+ });
+ f.get('WizzOrders',key).commercialPricing = {agreement:{id:'a1',version:1,termsHash:'a'.repeat(64)}};
+ f.get('WizzDriverLiveState_staging',{driverId:'driver2'}).isSearching = false;
+ Object.assign(f.get('WizzDriverLiveState_staging',{driverId:'driver1'}), {
+  current_work_region_id:'zone1',allowed_region_ids:['zone1'],allowed_region_ids_priority0:['zone1'],metricsSnapshot_totalTrips:0,
+ });
+ const source = f.db.send;
+ f.db.send = async cmd => cmd instanceof ScanCommand && cmd.input.TableName === 'WizzDriverLiveState_staging'
+  ? {Items:[f.get('WizzDriverLiveState_staging',{driverId:'driver1'})]}
+  : source(cmd);
+ const common = {db:f.db,now:()=>f.time,enableFullCash:true};
+ const store = createStagingDispatchCycleStore(common);
+ await store.create(f.input);
+ const runner = createStagingPinnedFinancialRunner({...common,
+  cognito:{async send(cmd){return {Enabled:true,Username:cmd.input.Username,UserStatus:'CONFIRMED',
+   UserAttributes:[{Name:'sub',Value:cmd.input.Username}]};}},
+  router:{async getRoute(a,b){const r=route('live-test',a,b);
+   r.route.measuredAt=new Date(f.time).toISOString();r.route.expiresAt=new Date(f.time+60000).toISOString();return r;}},
+  sendOffer:async(driverId,message)=>{f.sent.push({driverId,message});},
+ });
+ const host = createStagingDispatchFinancialHost({...common,mode:'REQUIRED',
+  start:({orderId,assignmentId})=>runner.run({orderId,assignmentId,owner:'worker',leaseSeconds:10}),
+ });
+ for(let number=1; number<=5; number++){
+  f.get('WizzDriverLiveState_staging',{driverId:'driver1'}).locationUpdatedAt=new Date(f.time).toISOString();
+  await host.processOrder('order1');
+  assert.equal(f.job().currentWaveNumber,number);
+  if(number<5) f.time+=60001;
+ }
+ const first=f.sent.find(row=>row.message.waveNumber===1);
+ const recovery=f.sent.filter(row=>row.message.waveNumber===5);
+ assert.equal(recovery.length,1);
+ assert.equal(recovery[0].driverId,first.driverId);
+ const {offer}=recovery[0].message;
+ assert.equal(offer.recoveryBonus.minorAmount,750000);
+ assert.deepEqual(offer.customerCashToCollect,first.message.offer.customerCashToCollect);
+ const accepted=await f.accept('driver1',{waveNumber:5,offerId:offer.offerId});
+ assert.equal(accepted.holdAmount,offer.driverWalletHold.minorAmount/1000);
+ assert.equal((await f.accept('driver1',{waveNumber:5,offerId:offer.offerId})).replayed,true);
+ f.get('WizzOrders',key).status=f.get('WizzOrders',key).orderStatus='arrived_at_customer';
+ const completion=createFullCashCompletion({db:f.db,now:()=>f.time,enabled:true,
+  authenticateDriver:async()=>({driverId:'driver1',subjectId:'driver1'})});
+ const settled=await completion.complete({orderId:'order1',cashCollected:true});
+ assert.equal(settled.cashCollectedAmount,offer.customerCashToCollect.minorAmount/1000);
+ assert.equal((await completion.complete({orderId:'order1',cashCollected:true})).replayed,true);
+ const journal=f.get('staging-MerchantPlatform',{pk:'FULL_CASH_JOURNAL#order1',sk:'META'});
+ assert.deepEqual(journal.debit,journal.credit);
+ assert.equal(journal.lines.find(line=>line.account==='DISPATCH_RECOVERY_BONUS_EXPENSE').amount.minorAmount,750000);
+});

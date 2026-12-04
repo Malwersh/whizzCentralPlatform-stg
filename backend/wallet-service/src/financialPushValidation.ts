@@ -5,6 +5,7 @@ import {readStagingFinancialOfferDelivery} from './financialOfferDelivery';
 import {quoteHash} from './deliveryQuoteRecord';
 import {strongGet,equal,FinancialRow as Row} from './driverFinancialTransaction';
 import {createFinanceRollout} from './financeRollout';
+const {activeOfferDevice}=require('../../src/utils/driver-offer-device');
 const fail=():never=>{throw Error('FINANCIAL_PUSH_NOT_ALLOWED');};
 /** Internal read-only validator; returns only the verified reference, never amounts/items. */
 export function createStagingFinancialPushValidation(options:{db:Pick<DynamoDBDocumentClient,'send'>;now?:()=>number;env?:Row}){
@@ -20,6 +21,6 @@ export function createStagingFinancialPushValidation(options:{db:Pick<DynamoDBDo
    const driver=await strongGet(db,tables.driver,{driverId:reference.dispatchDriverId});
    if(!driver||(driver.cognitoSub??driver.driverId)!==reference.driverId||!['APPROVED','VERIFIED'].includes(String(driver.status||driver.registrationStatus).toUpperCase())||driver.isDeleted===true||driver.deletedAt!=null||driver.deletionRequestId!=null||driver.isBanned===true||driver.isSuspended===true)return fail();
    for(const pk of new Set(['ACCOUNT_LIFECYCLE#DRIVER#'+reference.driverId,'ACCOUNT_LIFECYCLE#DRIVER#'+reference.dispatchDriverId,'BUSINESS_LIFECYCLE#MERCHANT#'+proof.message.offer.branchId]))if(await strongGet(db,tables.deletion,{pk,sk:'META'}))return fail();
-  return {success:true,reference};
+  return {success:true,reference,deviceId:activeOfferDevice(proof.state)};
  };
 }

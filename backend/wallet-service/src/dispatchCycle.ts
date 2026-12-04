@@ -1,4 +1,4 @@
-import {DispatchEngine,validateDispatchPolicy} from './dispatchPolicy';
+import {DispatchEngine,validateDispatchPolicy,dispatchWaveCount,dispatchWaveRule,dispatchWaveDuration} from './dispatchPolicy';
 import {validateOperationsSnapshot} from './deliveryOperationsPolicy';
 import {quoteHash,quoteEntityIdValid} from './deliveryQuoteRecord';
 import {detach} from './driverFinancialTransaction';
@@ -37,7 +37,7 @@ export interface DispatchProgress {
  */
 export function decideDispatchTransition(value:unknown,progress:DispatchProgress,at:string) {
   const c=validateDispatchCycle(value),now=date(at),p=c.policy.values.dispatch!.profiles[c.engine];
-  if(!progress||Object.keys(progress).sort().join(',')!=='assigned,currentWave,terminal,waveDeadline,waveState'||!Number.isSafeInteger(progress.currentWave)||progress.currentWave<0||progress.currentWave>p.normalWaves.length||typeof progress.assigned!=='boolean'||typeof progress.terminal!=='boolean'||!['NONE','PREPARING','OPEN','EXPIRED','EMPTY','ALL_DECLINED'].includes(progress.waveState))return bad();
+  if(!progress||Object.keys(progress).sort().join(',')!=='assigned,currentWave,terminal,waveDeadline,waveState'||!Number.isSafeInteger(progress.currentWave)||progress.currentWave<0||progress.currentWave>dispatchWaveCount(p)||typeof progress.assigned!=='boolean'||typeof progress.terminal!=='boolean'||!['NONE','PREPARING','OPEN','EXPIRED','EMPTY','ALL_DECLINED'].includes(progress.waveState))return bad();
   if(progress.waveDeadline!==null)date(progress.waveDeadline);
   if(progress.assigned)return {action:'STOP' as const,reason:'ASSIGNED' as const};
   if(progress.terminal)return {action:'STOP' as const,reason:'ORDER_TERMINAL' as const};
@@ -51,7 +51,7 @@ export function decideDispatchTransition(value:unknown,progress:DispatchProgress
     if(progress.waveState==='OPEN'&&date(progress.waveDeadline)>now)return {action:'WAIT' as const,until:progress.waveDeadline};
     if(progress.waveState==='EXPIRED'&&date(progress.waveDeadline)>now)return bad();
   }
-  if(progress.currentWave>=p.normalWaves.length)return {action:'REVIEW' as const,reason:'NORMAL_WAVES_EXHAUSTED' as const};
-  const number=progress.currentWave+1,deadline=Math.min(now+p.waveDurationSeconds*1000,date(c.searchDeadline));
-  return {action:'START_WAVE' as const,waveNumber:number,rule:detach(p.normalWaves[number-1]),deadline:new Date(deadline).toISOString(),offerTtlSeconds:p.offerTtlSeconds,remainingSeconds:Math.floor((date(c.searchDeadline)-now)/1000)};
+  if(progress.currentWave>=dispatchWaveCount(p))return {action:'REVIEW' as const,reason:p.recovery.enabled?'RECOVERY_WAVE_EXHAUSTED' as const:'NORMAL_WAVES_EXHAUSTED' as const};
+  const number=progress.currentWave+1,deadline=Math.min(now+dispatchWaveDuration(p,number)*1000,date(c.searchDeadline));
+  return {action:'START_WAVE' as const,waveNumber:number,rule:detach(dispatchWaveRule(p,number)!),deadline:new Date(deadline).toISOString(),offerTtlSeconds:p.offerTtlSeconds,remainingSeconds:Math.floor((date(c.searchDeadline)-now)/1000)};
 }

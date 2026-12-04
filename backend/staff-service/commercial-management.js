@@ -150,7 +150,11 @@ async function serviceCore(ctx,principal,method,input){
   const fundingPolicies=kind==='AGREEMENT'?await policies(values,ids,b.organizationId):[];
   for(const policy of fundingPolicies)tx.push(check(S,{pk:policy.pk,sk:policy.sk},policy));
   const next={...key,id:input.id,kind,version:input.draftVersion+1,baseVersion:input.baseVersion,ownerId:b.ownerId,organizationId:b.organizationId,businessIds:ids,requestedBy:actor.employeeId,values,fundingPolicies,hash:hash({values,fundingPolicies,businessIds:ids,ownerId:b.ownerId,organizationId:b.organizationId}),createdAt:now,reason:input.reason.trim(),...(kind==='DELIVERY'?{authorizedStaffVersion:actor.version}:direct()?{directPublicationAuthorized:true,authorizedStaffVersion:actor.version}:{})};
-  if(['FUNDING','DELIVERY'].includes(kind)||kind==='AGREEMENT'&&!ctx.fundingNoticesOutbox)tx.push({Put:{TableName:S,Item:require('./commercial-notices').notice(next,{staging:!ctx.fundingNoticesOutbox}),ConditionExpression:'attribute_not_exists(pk)'}});
+  if(['FUNDING','DELIVERY'].includes(kind)||kind==='AGREEMENT'&&!ctx.fundingNoticesOutbox){
+   const notices=require('./commercial-notices'),row=notices.notice(next,{staging:!ctx.fundingNoticesOutbox});
+   tx.push({Put:{TableName:S,Item:row,ConditionExpression:'attribute_not_exists(pk)'}});
+   if(ctx.stagingNoticeQueue)tx.push({Put:{TableName:notices.stagingOutbox,Item:notices.stagingPointer(row),ConditionExpression:'attribute_not_exists(eventId)'}});
+  }
   if(['AGREEMENT','FUNDING'].includes(kind)&&ctx.fundingNoticesOutbox)tx.push(require('./commercial-notices').outboxNotice(next,ctx.fundingNoticesOutbox));
   if(kind==='FUNDING'&&ctx.fundingQueueEnabled===true)tx.push(require('./commercial-funding-index').pointer(P,next));
   tx.push({ConditionCheck:{TableName:table,Key:{pk,sk:'CURRENT'},...(current?{ConditionExpression:'#v=:v',ExpressionAttributeNames:{'#v':'version'},ExpressionAttributeValues:{':v':current.version}}:{ConditionExpression:'attribute_not_exists(pk)'})}},{Put:{TableName:table,Item:next,...condition(draft)}},{Put:{TableName:table,Item:{...next,sk:'DRAFT_VERSION#'+next.version},ConditionExpression:'attribute_not_exists(pk)'}});

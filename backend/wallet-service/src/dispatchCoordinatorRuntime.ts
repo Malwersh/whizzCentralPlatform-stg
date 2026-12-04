@@ -1,3 +1,5 @@
+import {financialDispatchTables} from './walletBindings';
+import {dismissCancellationOffers} from './dispatchCancellationOffers';
 import {createStagingFinancialOfferDelivery} from './financialOfferDelivery';
 function deliveryFundingCapability(){const mode=process.env.FINANCIAL_DELIVERY_FUNDING_MODE??'OFF';if(!['OFF','REQUIRED'].includes(mode))throw Error('DELIVERY_FUNDING_NOT_CONFIGURED');return mode==='REQUIRED';}
 import {createFinanceRollout} from './financeRollout';
@@ -31,6 +33,13 @@ export async function createUnifiedDispatchFromStream(record:Record<string,any>,
  const rollout=createFinanceRollout({db}),image=unmarshall(record?.dynamodb?.NewImage??{});
  if(!rollout.containsOrder(image.orderId,image)){if(require('../../order-service/legacy-order-policy').isFinancialOrder(image))throw Error('FINANCE_ROLLOUT_OUT_OF_SCOPE');return {legacyFallback:true};}
  await rollout.order(image.orderId,'ADMIT');
+ if((financialHosted||hosted)&&record.eventName==='MODIFY'&&image.SK==='META'&&
+    image.exceptionCancellation?.state==='REQUESTED'&&unmarshall(record.dynamodb.OldImage??{}).exceptionCancellation?.state!=='REQUESTED'){
+  const job=await strongGet(rollout.db,financialDispatchTables().jobs,{orderId:image.orderId,SK:'METADATA'});
+  if(job?.dispatchCycle&&job.dispatchJobId===image.deliveryJobId&&job.status==='searching')
+    await invokeStart({orderId:image.orderId,dispatchJobId:job.dispatchJobId,cycleId:job.dispatchCycle.id});
+  return {skipped:true,reason:'ORDER_CANCELLATION_PENDING'};
+ }
  return createStagingDispatchCreator({db:rollout.db,invokeStart,enableDeliveryFunding,enableFullCash:process.env.FINANCIAL_SETTLEMENT_MODEL==='FULL_CASH_AT_DELIVERY_V1'}).process(record);
 }
 
@@ -61,6 +70,9 @@ function hostDB(){const db=DynamoDBDocumentClient.from(new DynamoDBClient({regio
 export async function runHostedLegacyWave(input:{orderId:string;assignmentId:string;cycleId:string},api:Parameters<typeof createStagingLegacyExistingTransportRunner>[0]['api'],owner:string){
  hostedLegacyScope();const raw=DynamoDBDocumentClient.from(new DynamoDBClient({region:'us-east-1'}),{marshallOptions:{removeUndefinedValues:true}}),rollout=createFinanceRollout({db:raw});await rollout.order(input.orderId,'OFFER');const db=rollout.db,job=await strongGet(db,'WizzDispatchJobs_staging',{orderId:input.orderId,SK:'METADATA'});
  if(!job||job.dispatchJobId!==input.assignmentId||job.dispatchCycle?.id!==input.cycleId||job.dispatchCycle?.engine!=='LEGACY')throw Error('DISPATCH_HOST_SOURCE_INVALID');
+ if(await dismissCancellationOffers({db,orderId:input.orderId,
+   postSocket:(ConnectionId,message)=>api.postToConnection({ConnectionId,Data:JSON.stringify(message)}).promise()}))
+  return {handled:true,action:'STOP',reason:'ORDER_CANCELLATION_PENDING'};
  const runner=createStagingLegacyExistingTransportRunner({db,api,beforeSend:async(orderId,driverId)=>{await rollout.order(orderId,'SEND');rollout.driver(orderId,driverId);},notificationsBase:process.env.NOTIFICATIONS_API_BASE??'',internalKey:process.env.NOTIFICATIONS_INTERNAL_KEY??''});
  return runner.run({orderId:input.orderId,assignmentId:input.assignmentId,owner,leaseSeconds:20});
 }
@@ -95,6 +107,9 @@ export async function runHostedFinancialWave(input:{orderId:string;assignmentId:
  const raw=DynamoDBDocumentClient.from(new DynamoDBClient({region:'us-east-1'}),{marshallOptions:{removeUndefinedValues:true}}),rollout=createFinanceRollout({db:raw});
  await rollout.order(input.orderId,'OFFER');const db=rollout.db,job=await strongGet(db,'WizzDispatchJobs_staging',{orderId:input.orderId,SK:'METADATA'}),cycle=validateDispatchCycle(job?.dispatchCycle);
  if(job?.dispatchJobId!==input.assignmentId||cycle.id!==input.cycleId||cycle.engine!=='FINANCIAL'||job.financialDispatch!==true)throw Error('DISPATCH_HOST_SOURCE_INVALID');
+ if(await dismissCancellationOffers({db,orderId:input.orderId,
+   postSocket:(ConnectionId,message)=>api.postToConnection({ConnectionId,Data:JSON.stringify(message)}).promise()}))
+  return {handled:true,action:'STOP',reason:'ORDER_CANCELLATION_PENDING'};
  const profile=cycle.policy.values.dispatch!.profiles.FINANCIAL;
  const getAccessToken=createMapboxSecretReader({secrets:new SecretsManagerClient({region:'us-east-1'}),secretArn:process.env.FINANCIAL_ROUTING_SECRET_ARN??'',accountId:'699561669180',region:'us-east-1',timeoutMs:1500});
  const router=createMapboxRoadRouter({getAccessToken,profile:'driving',ttlSeconds:profile.offerTtlSeconds,timeoutMs:5000}),cognito=new CognitoIdentityProviderClient({region:'us-east-1'});

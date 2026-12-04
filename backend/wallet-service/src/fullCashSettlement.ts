@@ -25,12 +25,18 @@ const minimum = (a: Money, b: Money) => moneyFromMinor(Math.min(a.minorAmount, b
  */
 export function prepareFullCashSettlement(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).sort().join(',') !== 'base,deliveryFunding,settlementSchemaVersion') return fail();
+      !['base,deliveryFunding,settlementSchemaVersion', 'base,deliveryFunding,recoveryBonus,settlementSchemaVersion']
+        .includes(Object.keys(value).sort().join(','))) return fail();
   const source = clone(value) as Row;
   if (source.settlementSchemaVersion !== 1) return fail();
   const economic = source.deliveryFunding === null ? allocateOrder(source.base) :
     allocateDeliveryFundedOrder({ allocationSchemaVersion: 2, base: source.base, deliveryFunding: source.deliveryFunding });
   const cod = economic.paymentMethod === 'COD', zero = moneyFromMinor(0);
+  if (Object.prototype.hasOwnProperty.call(source, 'recoveryBonus')) {
+    const bonus = readMoney(source.recoveryBonus);
+    if (!cod || bonus.minorAmount < 0 || bonus.minorAmount % 1000 ||
+        bonus.minorAmount > economic.driverEarningEntitlement.minorAmount) return fail();
+  }
   const driverCashRetained = cod ? minimum(economic.customerTotal, economic.driverTotalEntitlement) : zero;
   const driverWalletHold = cod ? positive(subtractMoney(economic.customerTotal, economic.driverTotalEntitlement)) : zero;
   const driverWalletCreditTotal = subtractMoney(economic.driverTotalEntitlement, driverCashRetained);
@@ -77,7 +83,8 @@ export function prepareFullCashJournal(value: unknown, cashRounding?: unknown) {
   const delivery = source.deliveryFunding !== null;
   const goodsFunding = readMoney(a.platformGoodsDiscountFunding);
   const deliveryFunding = delivery ? readMoney((a as Row).platformDeliveryPromotionFunding) : moneyFromMinor(0);
-  const baselineMargin = delivery ? readMoney((a as Row).baselineDeliveryMargin) : readMoney(a.deliveryMargin);
+  const recoveryBonus = source.recoveryBonus ? readMoney(source.recoveryBonus) : moneyFromMinor(0);
+  const baselineMargin = addMoney(delivery ? readMoney((a as Row).baselineDeliveryMargin) : readMoney(a.deliveryMargin), recoveryBonus);
   const lines: { account: string; side: 'DEBIT' | 'CREDIT'; amount: Money }[] = [];
   function post(account: string, side: 'DEBIT' | 'CREDIT', value: Money) {
     const amount = readMoney(value);
@@ -96,6 +103,7 @@ export function prepareFullCashJournal(value: unknown, cashRounding?: unknown) {
   post('PLATFORM_OTHER_REVENUE', 'CREDIT', readMoney(source.base.platformOtherCharges));
   post('PLATFORM_GOODS_PROMOTION_EXPENSE', 'DEBIT', goodsFunding);
   post('PLATFORM_DELIVERY_PROMOTION_EXPENSE', 'DEBIT', deliveryFunding);
+  post('DISPATCH_RECOVERY_BONUS_EXPENSE', 'DEBIT', recoveryBonus);
   post(baselineMargin.minorAmount < 0 ? 'BASE_DELIVERY_SUBSIDY_EXPENSE' : 'BASE_DELIVERY_MARGIN_REVENUE',
     baselineMargin.minorAmount < 0 ? 'DEBIT' : 'CREDIT', moneyFromMinor(Math.abs(baselineMargin.minorAmount)));
   const debit = addMoney(...lines.filter(l => l.side === 'DEBIT').map(l => l.amount));

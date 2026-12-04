@@ -46,8 +46,9 @@ export function createStagingDriverFinancialWave(options:{db:Pick<DynamoDBDocume
     const offerId='FINO:'+quoteHash({orderId,assignmentId:wave.assignmentId,waveNumber,driverId}).slice(0,48);
     const key={orderId,SK:await financialOfferSK(db,orderId,driverId,waveNumber)},saved=await strongGet(db,offers,key);
     if(saved){
-     if(saved.offerId!==offerId||saved.financialOffer?.assignmentId!==wave.assignmentId||saved.responseStatus!=='financial_pending')return conflict();
-     versionedFinancialOfferView(saved.financialOffer,driverId,resolveFinancialOffer(saved.financialOffer,options.enableDeliveryFunding,options.enableFullCash).driverSubjectId,new Date(now()).toISOString(),options.enableDeliveryFunding,options.enableFullCash);
+     const offer=resolveFinancialOffer(saved.financialOffer,options.enableDeliveryFunding,options.enableFullCash);
+     if(saved.offerId!==offerId||offer.assignmentId!==wave.assignmentId||saved.responseStatus!=='financial_pending')return conflict();
+     versionedFinancialOfferView(offer,driverId,offer.driverSubjectId,new Date(now()).toISOString(),options.enableDeliveryFunding,options.enableFullCash);
     }else{
      for(let positionAttempt=0;positionAttempt<3;positionAttempt++){
       const prepared=await context.prepare({orderId,branchId,driverId,waveNumber,offerId});

@@ -26,6 +26,11 @@ function audit(actor,action,before,after,id){return require('./audit-trail').wri
 async function handler(event){
  if(event?.action==='home_discovery_tick'&&!event.httpMethod&&!event.requestContext)return require('./home-discovery').rebuild({db,table});
  if(event?.action==='commercial_notice_tick'&&!event.httpMethod&&!event.requestContext)return require('./commercial-notices').tick({db});
+ if(event?.action==='commercial_notice_due_tick'&&!event.httpMethod&&!event.requestContext&&table==='staging-PlatformStaff'){
+  const result=await require('./commercial-notices').tickDue({db,dryRun:event.dryRun===true});
+  console.log(JSON.stringify({event:'commercial_notice_due_tick',dryRun:event.dryRun===true,...result}));
+  return result;
+ }
  if(event?.action==='merchant_device_payout')return require('./merchant-device-payouts').handle({db,enabled:process.env.SETTLEMENT_SCHEDULE_ADMIN_ENABLED==='true'},event);
  if(event?.action==='settlement_schedule_owner')return require('./commercial-owner').handle({db,cognito,table,financialLockEnabled:process.env.MERCHANT_OWNER_FINANCIAL_LOCK_ENABLED==='true',enabled:process.env.SETTLEMENT_SCHEDULE_ADMIN_ENABLED==='true'},event);
  if(event?.action==='commercial_owner')return require('./commercial-owner').handle({db,cognito,table,audit,financialLockEnabled:process.env.MERCHANT_OWNER_FINANCIAL_LOCK_ENABLED==='true',enabled:process.env.COMMERCIAL_ADMIN_ENABLED==='true',deliveryFundingEnabled:process.env.DELIVERY_FUNDING_MANAGEMENT_ENABLED==='true'},event);
@@ -80,7 +85,7 @@ async function handler(event){
   if(path==='/staff/promotions')return response(200,await require('./promotions').route({db,guard,audit,enrolled},actor,method,method==='GET'?event.queryStringParameters||{}:input));
   if(path==='/staff/settlement-schedules/branches')return response(200,await require('./settlement-schedules').branches({db,claims,enrolled,enabled:process.env.SETTLEMENT_SCHEDULE_ADMIN_ENABLED==='true'},actor,method,event.queryStringParameters||{}));
   if(path==='/staff/settlement-schedules')return response(200,await require('./settlement-schedules').staff({db,claims,enrolled,enabled:process.env.SETTLEMENT_SCHEDULE_ADMIN_ENABLED==='true'},actor,method,method==='GET'?event.queryStringParameters||{}:input));
-  if(path==='/staff/commercial')return response(200,await require('./commercial-management').service({db,table,employee,guard,audit,enrolled,recent,claims,enabled:process.env.COMMERCIAL_ADMIN_ENABLED==='true',deliveryFundingEnabled:process.env.DELIVERY_FUNDING_MANAGEMENT_ENABLED==='true'},{kind:'STAFF',actor},method,method==='GET'?event.queryStringParameters||{}:input));
+  if(path==='/staff/commercial')return response(200,await require('./commercial-management').service({db,table,employee,guard,audit,enrolled,recent,claims,enabled:process.env.COMMERCIAL_ADMIN_ENABLED==='true',deliveryFundingEnabled:process.env.DELIVERY_FUNDING_MANAGEMENT_ENABLED==='true',stagingNoticeQueue:table==='staging-PlatformStaff'},{kind:'STAFF',actor},method,method==='GET'?event.queryStringParameters||{}:input));
   if(path==='/staff/pricing/cash-rounding'||path.startsWith('/staff/pricing/cash-rounding/'))return response(200,await require('./cash-rounding').route({db,table,guard,audit,enrolled,recent,claims},actor,method,path,input));
   if(path==='/staff/pricing'||path.startsWith('/staff/pricing/'))return response(200,await require('./delivery-pricing').route({db,table,employee,guard,audit,enrolled,recent,claims,query:event.queryStringParameters},actor,method,path,input));
   if(path==='/staff/merchants/staff-policy'||path.startsWith('/staff/merchants/staff-policy/'))return response(200,await require('./merchant-staff-policy').route({db,table,guard,audit,enrolled,recent,claims,query:event.queryStringParameters},actor,method,path,input));

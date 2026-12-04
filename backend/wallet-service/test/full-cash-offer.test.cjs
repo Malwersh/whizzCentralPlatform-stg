@@ -11,3 +11,38 @@ test('driver view shows actual collection and hold without exposing funding or c
 test('acceptance pins new collateral and credits, and requires an explicit new lifecycle writer',()=>{const o=build(source()),p=accept(decision(o));assert.equal(p.legacyWalletAmounts.acceptanceHoldIqd,8700);assert.equal(p.legacyWalletAmounts.completionEarningCreditIqd,0);assert.equal(p.acceptedTerms.schemaVersion,3);assert.equal(p.acceptedTerms.offerDigest,o.digest);assert.equal(p.expected.snapshotHash,o.financialSnapshot.digest);assert.equal(p.requiresFullCashLifecycle,true);assert.equal(p.performsWrites,false);const order={orderId:'order1',driverId:'driver1',assignmentWaveNumber:1,merchantId:'merchant1',storeId:'branch1',financialSnapshot:o.financialSnapshot,financialAcceptance:p.acceptedTerms};const saved={financialOffer:o,responseStatus:'financial_accepted',isWinner:true,waveNumber:1,acceptedTerms:p.acceptedTerms};assert.deepEqual(assignment(order,saved,'driver-sub'),o);for(const edit of [r=>r.driverId='other',r=>r.storeId='other',r=>r.businessId='other',r=>r.financialAcceptance.driverWalletHold.minorAmount++,r=>r.financialAcceptance.schemaVersion=2]){const r=structuredClone(order);edit(r);assert.throws(()=>assignment(r,saved,'driver-sub'));}});
 test('changed funding, snapshot, model, policy, expiry or amounts cannot change accepted economics',()=>{const o=build(source());for(const edit of [r=>r.financialSnapshot.settlementModel='other',r=>r.settlement.allocation.driverWalletHold.minorAmount++,r=>r.baseOffer.allocation.driverWalletHold.minorAmount++,r=>r.digest='a'.repeat(64)]){const r=structuredClone(o);edit(r);assert.throws(()=>verify(r));}for(const edit of [r=>r.deliveryFunding.allocation.platformShare=m(0),r=>r.order.revision++,r=>r.policy.enabledRuleVersions=[],r=>r.at='2026-10-15T12:01:00.000Z']){const r=decision(o);edit(r);assert.throws(()=>accept(r));}});
 test('prepaid issuing fails until a trusted payment reader exists even with plausible payment evidence',()=>{const v=source();v.base.order.allocation.paymentMethod='PREPAID';v.base.order.paymentEvidence={reference:'payment1',verifiedAt:at,amount:m(11950)};assert.throws(()=>build(v),/VERIFIED_PAYMENT_READER_REQUIRED/);});
+
+
+test('recovery boosts the driver, preserves confirmed collection and balances an explicit expense', () => {
+ const {prepareFullCashJournal} = require('../dist/fullCashSettlement');
+ const standard = build(source());
+ const input = source();
+ input.base.assignment.version = 5;
+ input.base.policy.rules[0].finalRounding = { incrementIqd: 250, mode: 'HALF_AWAY_FROM_ZERO' };
+ input.base.dispatchRecovery = { boostBasisPoints: 2500, maximumPickupEtaSeconds: 1200, budgetMinor: 3000000 };
+ const recovery = build(input);
+ const visible = view(recovery, 'driver1', 'driver-sub', at);
+ assert.equal(visible.recoveryBonus.minorAmount, 750000);
+ assert.equal(visible.driverEarning.minorAmount, 3500000);
+ assert.deepEqual(visible.customerCashToCollect, standard.settlement.allocation.customerTotal);
+ assert.deepEqual(recovery.settlement.allocation.merchantPayable, standard.settlement.allocation.merchantPayable);
+ assert.equal(standard.settlement.allocation.driverWalletHold.minorAmount - visible.driverWalletHold.minorAmount, 750000);
+ const acceptance = accept(decision(recovery, input));
+ assert.equal(acceptance.acceptedTerms.calculation.recoveryBonus.minorAmount, 750000);
+ const journal = prepareFullCashJournal(recovery.settlement);
+ assert.deepEqual(journal.debit, journal.credit);
+ assert.deepEqual(journal.lines.find(line => line.account === 'DISPATCH_RECOVERY_BONUS_EXPENSE'), {
+  account: 'DISPATCH_RECOVERY_BONUS_EXPENSE', side: 'DEBIT', amount: m(750),
+ });
+ assert.deepEqual(verify(recovery), recovery);
+ const tampered = structuredClone(recovery);
+ tampered.settlement.source.recoveryBonus = m(700);
+ assert.throws(() => verify(tampered));
+ input.base.dispatchRecovery.budgetMinor = 600000;
+ assert.equal(build(input).baseOffer.calculation.recoveryBonus.minorAmount, 500000);
+ input.base.dispatchRecovery.maximumPickupEtaSeconds = 1;
+ assert.throws(() => build(input));
+ input.base.dispatchRecovery.maximumPickupEtaSeconds = 1200;
+ input.base.assignment.version = 4;
+ assert.throws(() => build(input));
+});

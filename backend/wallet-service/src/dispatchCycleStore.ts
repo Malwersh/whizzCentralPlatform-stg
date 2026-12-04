@@ -1,3 +1,5 @@
+import {dispatchValuesForOrder} from './deliveryOperationsPolicy';
+import {dispatchWaveCount} from './dispatchPolicy';
 import {DynamoDBDocumentClient,TransactWriteCommand} from '@aws-sdk/lib-dynamodb';
 import {readDeliveryOperations} from './deliveryOperations';
 import {createDispatchCycle,validateDispatchCycle} from './dispatchCycle';
@@ -31,14 +33,16 @@ export function createStagingDispatchCycleStore(options:{db:Pick<DynamoDBDocumen
     const prior=replay(await strongGet(db,tables.dispatchJobs,key));if(prior)return prior;
     const orderKey={PK:'ORDER#'+orderId,SK:'META'},order=await strongGet(db,tables.orders,orderKey);
     if(!order||order.orderId!==orderId||order.PK!==orderKey.PK||order.SK!=='META'||![order.status,order.orderStatus].some(s=>s==='ready_for_pickup')||[order.status,order.orderStatus].some(s=>s!==undefined&&s!=='ready_for_pickup')||
-      [order.driverId,order.assignedDriverId,order.holdId,order.walletPendingHoldId,order.financialAcceptance,order.financialOutcome,order.returnCaseId,order.returnStatus,order.cancellationRequestId,order.cancellationStatus,order.deletionRequestId,order.deletionStatus,order.deletedAt].some(v=>v!=null)||order.isDeleted===true||order.deliveryJobId!=null||['ACTIVE','SETTLED','CAPTURED'].includes(order.holdStatus)||
+      [order.driverId,order.assignedDriverId,order.holdId,order.walletPendingHoldId,order.financialAcceptance,order.financialOutcome,order.returnCaseId,order.returnStatus,order.cancellationRequestId,order.cancellationStatus,order.deletionRequestId,order.deletionStatus,order.deletedAt].some(v=>v!=null)||order.exceptionCancellation?.state==='REQUESTED'||order.isDeleted===true||order.deliveryJobId!=null||['ACTIVE','SETTLED','CAPTURED'].includes(order.holdStatus)||
       ![order.storeId,order.businessId].some(v=>v===job.restaurantId)||[order.storeId,order.businessId].some(v=>v!==undefined&&v!==job.restaurantId))return fail();
     const engine=isFinancialOrder(order)?'FINANCIAL':'LEGACY';
     if(production&&engine!=='FINANCIAL')return fail('DISPATCH_FINANCIAL_ORDER_REQUIRED');
+    let supportsRecovery = false;
     if(engine==='FINANCIAL') {
       // Reuse the authoritative snapshot reader; malformed/archived evidence must
       // not downgrade to legacy or be repriced by this creation primitive.
       const financial=await createStagingDriverOfferOrderReader({db,enableDeliveryFunding:options.enableDeliveryFunding,enableFullCash:options.enableFullCash}).read({orderId,branchId:job.restaurantId});
+      supportsRecovery = financial.settlementModel === 'FULL_CASH_AT_DELIVERY_V1';
       if(financial.nextAssignmentAttempt!==1||financial.priorRelease||(order.assignmentAttemptCounter??0)!==0||order.financialRelease!=null||!equal(order.financialSnapshot,financialSnapshotFromOrderRead(financial)))return fail();
     }
     const branchKey={businessId:job.restaurantId},branch=await strongGet(db,tables.branches,branchKey);
@@ -46,12 +50,12 @@ export function createStagingDispatchCycleStore(options:{db:Pick<DynamoDBDocumen
     const operating=await readDeliveryOperations(db,{...process.env,DELIVERY_OPERATIONS_MODE:'CENTRAL'});
     if(!operating.values.dispatch||!operating.condition)return fail('DISPATCH_POLICY_NOT_CONFIGURED');
     const startedAt=new Date(now()).toISOString();
-    const cycle=createDispatchCycle({id:input.requestId,orderId,assignmentId:job.dispatchJobId,engine,startedAt,policy:{version:operating.version,values:operating.values}});
+    const cycle=createDispatchCycle({id:input.requestId,orderId,assignmentId:job.dispatchJobId,engine,startedAt,policy:{version:operating.version,values:dispatchValuesForOrder(operating.values,supportsRecovery)}});
     const profile=cycle.policy.values.dispatch!.profiles[engine];
     const receipt={created:true,orderId,dispatchJobId:job.dispatchJobId,cycleId:cycle.id,policyVersion:cycle.policy.version,searchDeadline:cycle.searchDeadline,replayed:false};
-    const item={...job,financialDispatch:engine==='FINANCIAL',maxWaves:profile.normalWaves.length,createdAt:startedAt,updatedAt:startedAt,expiresAt:cycle.searchDeadline,
+    const item={...job,financialDispatch:engine==='FINANCIAL',maxWaves:dispatchWaveCount(profile),createdAt:startedAt,updatedAt:startedAt,expiresAt:cycle.searchDeadline,
       dispatchCycle:cycle,dispatchCreation:{requestId:input.requestId,digest,receipt}};
-    const fields=[...new Set([...Object.keys(order),...FINANCIAL_FIELDS,'driverId','assignedDriverId','holdId','walletPendingHoldId','financialAcceptance','financialOutcome','returnStatus','returnCaseId','cancellationStatus','cancellationRequestId','deletionRequestId','deletionStatus','deletedAt','isDeleted','deliveryJobId'])];
+    const fields=[...new Set([...Object.keys(order),...FINANCIAL_FIELDS,'driverId','assignedDriverId','holdId','walletPendingHoldId','financialAcceptance','financialOutcome','returnStatus','returnCaseId','cancellationStatus','cancellationRequestId','exceptionCancellation','deletionRequestId','deletionStatus','deletedAt','isDeleted','deliveryJobId'])];
     const tx=[{Put:{TableName:tables.dispatchJobs,Item:item,ConditionExpression:'attribute_not_exists(orderId)'}},
       updateChecked(exactCheck(tables.orders,orderKey,order,fields),'SET #job=:job',{'#job':'deliveryJobId'},{':job':job.dispatchJobId}),
       exactCheck(tables.branches,branchKey,branch,[...new Set([...Object.keys(branch),'ownerId','deletionRequestId','deletedAt','isDeleted'])]),operating.condition,

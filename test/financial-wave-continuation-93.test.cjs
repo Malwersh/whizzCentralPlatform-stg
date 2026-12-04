@@ -15,7 +15,7 @@ const source=fs.readFileSync('lambda/WaveSystem_HandleWaveTimeout/index.js','utf
 const body=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name.text==='processExpiredWave').getText(ast);
 function setup({missing=false,inScope=true,startSuccess=true}={}){
  const calls=[];const job={financialDispatch:true,orderId:'o',restaurantId:'b',dispatchJobId:'j',currentWaveNumber:1,maxWaves:4,expiresAt:'2099-01-01T00:00:00.000Z'};
- const context={console:{log(){},error(){}},getDispatchJob:async()=>job,DISPATCH_JOBS_TABLE:'jobs',dynamodb:{get:()=>({promise:async()=>({Item:missing?undefined:{orderId:'o'}})})},
+ const context={console:{log(){},error(){}},process:{env:{}},getDispatchJob:async()=>job,DISPATCH_JOBS_TABLE:'jobs',dynamodb:{get:()=>({promise:async()=>({Item:missing?undefined:{orderId:'o'}})})},
  require:(name)=>name==='./finance-rollout'?{readFinanceRollout:()=>({scopes:[{orders:inScope?[{orderId:'o',branchId:'b'}]:[]}]})}:name==='./financial-runtime'?{exhaustFinancialSearch:async()=>({exhausted:false}),expireFinancialWave:async()=>({expired:true,driverIds:['timedout']})}:{createFinancialWavePolicy:()=>({read:async()=>({permanent:['unassigned'],previous:['timedout'],isFinalWave:false})})},
  invokeStartWave:async(...args)=>{calls.push(args);return {success:startSuccess};}};
  return {calls,run:vm.runInNewContext(body+';processExpiredWave',context)};

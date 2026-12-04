@@ -29,7 +29,7 @@ class FreshProductionResourcesTests(unittest.TestCase):
         template = json.loads((ROOT / "storage-dispatch.template.json").read_text())
         expected = {
             "WaveOffers": (["orderId", "SK"], {"driverId-sentAt-index"}, "NEW_AND_OLD_IMAGES", True),
-            "DispatchJobs": (["orderId", "SK"], {"DispatchReviewStatus340", "orderId-index"}, "NEW_IMAGE", False),
+            "DispatchJobs": (["orderId", "SK"], {"DispatchReviewStatus340", "DispatchRecoveryRestartState", "orderId-index"}, "NEW_IMAGE", False),
             "DriverLiveState": (["driverId"], set(), None, False),
             "OfferJourney": (["pk", "sk"], set(), None, True),
         }

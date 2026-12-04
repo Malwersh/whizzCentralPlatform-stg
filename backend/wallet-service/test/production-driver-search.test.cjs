@@ -108,7 +108,7 @@ test('stop preserves a delivery in progress and repeats safely for offline drive
   assert.equal(r.data.hadPendingOffer,true);
   assert.deepEqual(stateChange(f.writes[0]).changes,
     {lastUpdated:new Date(stateTime).toISOString(),status:'offline',isSearching:false,isActive:false,
-      searchStoppedAt:new Date(stateTime).toISOString(),currentWaveOfferId:null,stopReason:'manual_stop'});
+      searchStoppedAt:new Date(stateTime).toISOString(),currentWaveOfferId:null,searchPushDeviceId:null,stopReason:'manual_stop'});
   const stopped=fixture({live:{status:'offline',isSearching:false}});
   assert.equal((await stopped.request(stop)).success,true);
   assert.equal(stopped.writes.length,0);
@@ -231,4 +231,18 @@ test('verified insufficient demand survives the daily rollover without inventing
   assert.equal(result.days.length,6);
   assert.equal(result.days[0].date,'2026-11-26');
   assert.ok(result.days.every(day=>day.slots.length===0));
+});
+
+test('search is bound to the installation that started it and ignores updates from another device',async()=>{
+ const device='offer-11111111-1111-4111-8111-111111111111',other='offer-22222222-2222-4222-8222-222222222222';
+ const f=fixture();
+ assert.equal((await f.request(start,{...point,offerDeviceId:device})).code,200);
+ const {changes}=stateChange(f.writes[0]);
+ assert.equal(changes.searchPushDeviceId,device);
+ const active=fixture({live:{status:'available',isSearching:true,searchPushDeviceId:device}});
+ assert.equal((await active.request(update,{...point,offerDeviceId:other})).code,'SEARCH_DEVICE_CHANGED');
+ assert.equal((await active.request(stop,{offerDeviceId:other})).code,'SEARCH_DEVICE_CHANGED');
+ assert.equal(active.writes.length,0);
+ assert.equal((await active.request(stop,{offerDeviceId:device})).code,200);
+ assert.equal(stateChange(active.writes[0]).changes.searchPushDeviceId,null);
 });

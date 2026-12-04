@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const { createPublicApi, createStaffApi, publicPath, staffPath } = require('./api.cjs');
 const { identities } = require('../wallet-identity-bindings.json');
 
-function fixture(now = () => Date.parse('2026-11-23T12:00:00Z'), offerEligibility) {
+function fixture(now = () => Date.parse('2026-11-23T12:00:00Z'), offerEligibility, { authAgeSeconds = 0, tokenLifetimeSeconds = 60 } = {}) {
   const rows = new Map();
   const transactions = [];
   const images = new Map();
@@ -76,7 +76,7 @@ function fixture(now = () => Date.parse('2026-11-23T12:00:00Z'), offerEligibilit
     const { poolId, clientId } = identities[audience];
     return {
       iss: 'https://cognito-idp.us-east-1.amazonaws.com/' + poolId,
-      client_id: clientId, token_use: 'access', sub: audience, auth_time: now() / 1000, exp: now() / 1000 + 60,
+      client_id: clientId, token_use: 'access', sub: audience, auth_time: now() / 1000 - authAgeSeconds, exp: now() / 1000 + tokenLifetimeSeconds,
     };
   };
   const adminApi = createStaffApi({
@@ -99,6 +99,7 @@ function fixture(now = () => Date.parse('2026-11-23T12:00:00Z'), offerEligibilit
     staff: (suffix = '', method = 'GET', body, token = 'admin', query) =>
       adminApi(event(staffPath + suffix, method, token, body, query)),
     sounds: (suffix = '', method = 'GET', body) => adminApi(event('/staff/settings/notification-sounds' + suffix, method, 'admin', body)),
+    delivery: (suffix = '', method = 'GET', body) => adminApi(event('/staff/settings/delivery-operations' + suffix, method, 'admin', body)),
     public: (query, token) => publicApi(event(publicPath, 'GET', token, null, query)),
     track: (body, query, token) => publicApi(event(publicPath, 'POST', token, body, query)),
   };
@@ -159,6 +160,70 @@ test('notification settings require dedicated production permissions and indepen
   const approval = await f.sounds('/approve', 'POST', { changeId });
   assert.equal(approval.statusCode, 403, approval.body);
   assert.equal(JSON.parse(approval.body).error, 'SELF_APPROVAL_FORBIDDEN');
+});
+
+test('a valid staff session can submit wave changes and only the bootstrap administrator can approve their own request', async () => {
+  const f = fixture(undefined, undefined, { authAgeSeconds: 600 });
+  const { PK } = require('../../../backend/staff-service/dispatch-settings');
+  const { policy } = require('../../../backend/wallet-service/test/helpers/dispatch-cycle-fixture.cjs');
+  const values = policy();
+  f.put('wizz-production-PlatformStaff', { pk: PK, sk: 'CURRENT' }, { version: 2, values: structuredClone(values) });
+  f.admin.roles.push('settings_manager', 'settings_approver');
+  values.driverOfferTtlSeconds = 90;
+  Object.assign(values.dispatch.profiles.FINANCIAL, { offerTtlSeconds: 90, waveDurationSeconds: 90 });
+  Object.assign(values.dispatch.profiles.FINANCIAL.recovery, {
+    enabled: true, radiusMeters: 10000, durationSeconds: 90, boostBasisPoints: 2000,
+    budgetMinor: 1500000, maximumPickupEtaSeconds: 1200,
+  });
+
+  const requested = await f.delivery('/request', 'POST', {
+    baseVersion: 2, values, reason: 'تعديل مدة العرض ونطاق الموجة الخامسة',
+  });
+  assert.equal(requested.statusCode, 200, requested.body);
+  const { changeId, status } = JSON.parse(requested.body);
+  assert.equal(status, 'PENDING');
+  const approval = await f.delivery('/approve', 'POST', { changeId });
+  assert.equal(approval.statusCode, 403, approval.body);
+  assert.equal(JSON.parse(approval.body).error, 'SELF_APPROVAL_FORBIDDEN');
+  assert.equal(JSON.parse((await f.delivery()).body).current.version, 2);
+  assert.equal(f.transactions.length, 1);
+
+  f.admin.roles.push('bootstrap_admin');
+  const ownRejection = await f.delivery('/reject', 'POST', { changeId, reason: 'رفض تجريبي للطلب المقدم' });
+  assert.equal(ownRejection.statusCode, 403, ownRejection.body);
+  const staffKey = { pk: f.admin.pk, sk: f.admin.sk };
+  f.put('wizz-production-PlatformStaff', staffKey, {
+    ...f.admin, minimumAuthTime: Date.parse('2026-11-23T12:00:00Z') / 1000 - 300,
+  });
+  assert.equal((await f.delivery('/approve', 'POST', { changeId })).statusCode, 403);
+  f.put('wizz-production-PlatformStaff', staffKey, f.admin);
+  const bootstrapApproval = await f.delivery('/approve', 'POST', { changeId });
+  assert.equal(bootstrapApproval.statusCode, 200, bootstrapApproval.body);
+  const applied = JSON.parse(bootstrapApproval.body);
+  assert.equal(applied.status, 'APPROVED');
+  assert.equal(applied.current.version, 3);
+  assert.deepEqual(applied.current.values, values);
+  const writes = f.transactions.at(-1).filter(op => op.Put).map(op => op.Put.Item);
+  assert(writes.some(row => row.sk.startsWith('VERSION#') && row.version === 3));
+  assert(writes.some(row => row.action === 'DELIVERY_OPERATIONS_SETTINGS_APPROVED'));
+  assert.equal(f.transactions.at(-1).filter(op => op.ConditionCheck?.Key.pk === f.admin.pk).length, 1);
+  assert.equal((await f.delivery('/approve', 'POST', { changeId })).statusCode, 409);
+  assert.equal(f.transactions.length, 2);
+});
+
+test('delivery still rejects expired access tokens and other operational settings retain recent authentication', async () => {
+  const expired = fixture(undefined, undefined, { authAgeSeconds: 600, tokenLifetimeSeconds: -1 });
+  expired.admin.roles.push('bootstrap_admin');
+  const response = await expired.delivery('/approve', 'POST', {});
+  assert.equal(response.statusCode, 401, response.body);
+  assert.equal(expired.transactions.length, 0);
+
+  const active = fixture(undefined, undefined, { authAgeSeconds: 600 });
+  active.admin.roles.push('bootstrap_admin');
+  const sounds = await active.sounds('/request', 'POST', {});
+  assert.equal(sounds.statusCode, 403, sounds.body);
+  assert.equal(JSON.parse(sounds.body).error, 'REAUTH_REQUIRED');
+  assert.equal(active.transactions.length, 0);
 });
 
 test('production classification writes validate branches and guard revisions', async () => {

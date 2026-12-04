@@ -79,7 +79,7 @@ export function createStagingDispatchWaveExecutor(options:{db:Pick<DynamoDBDocum
  * Candidate selection uses the shared Legacy algorithm with captured policy.
  */
 export function createStagingPinnedFinancialRunner(options:Omit<Parameters<typeof createStagingDriverOfferContext>[0],'positionMaxAgeSeconds'|'offerTtlSeconds'|'offerDeadline'> & {sendOffer:(driverId:string,message:Row)=>Promise<void>}) {
- const selectDrivers=createStagingDispatchCandidates({db:options.db,now:options.now,enableDeliveryFunding:options.enableDeliveryFunding,enableFullCash:options.enableFullCash});
+ const selectDrivers=createStagingDispatchCandidates({db:options.db,now:options.now,enableDeliveryFunding:options.enableDeliveryFunding,enableFullCash:options.enableFullCash,router:options.router});
  return createStagingDispatchWaveExecutor({db:options.db,now:options.now,enableDeliveryFunding:options.enableDeliveryFunding,enableFullCash:options.enableFullCash,selectDrivers,sendOffer:options.sendOffer,
   context:input=>createStagingDriverOfferContext({...input,cognito:options.cognito,router:options.router,now:options.now})});
 }

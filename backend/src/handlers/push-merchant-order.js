@@ -100,7 +100,7 @@ exports.sendMerchantOrder = async (event) => {
 
     let subjectId = String(body.subjectId || body.merchantUserId || '').trim();
     const businessId = body.businessId ? String(body.businessId).trim() : '';
-    const action = String(body.action || body.event || '').trim();
+    const action = String(body.action || body.event || '').trim().toLowerCase();
     const orderId = String(body.orderId || '').trim();
 
     const orderNumber = body.orderNumber ? String(body.orderNumber).trim() : '';
@@ -194,8 +194,8 @@ exports.sendMerchantOrder = async (event) => {
       }
     };
 
-    const soundPolicy=await require('./notification-sound-policy').readPolicy(dynamodb);
-    const soundFor=require('./notification-sound-policy').soundFile;
+    const { readPolicy, soundFile } = require('./notification-sound-policy');
+    const soundPolicy = action === 'new_order' ? await readPolicy(dynamodb) : null;
     const deviceTokens=new Set(merchantItems.filter(it=>it.branchDeviceId).map(it=>it.fcmToken));
     const groups=[{tokens:tokens.filter(t=>!deviceTokens.has(t)),device:false},{tokens:tokens.filter(t=>deviceTokens.has(t)),device:true}];
     const result={responses:[],successCount:0,failureCount:0};
@@ -203,7 +203,15 @@ exports.sendMerchantOrder = async (event) => {
     for(const group of groups){
       if(!group.tokens.length)continue;
       const byFile=new Map();
-      for(const token of group.tokens){const row=merchantItems.find(it=>(it.fcmToken??it.token)===token);const file=soundFor(soundPolicy,'merchantNewOrder',row?.soundEnabled!==false,row?.soundReady??[]);const key=file??'';if(!byFile.has(key))byFile.set(key,[]);byFile.get(key).push(token);}
+      for (const token of group.tokens) {
+        const row = merchantItems.find(it => (it.fcmToken ?? it.token) === token);
+        const file = soundPolicy
+          ? soundFile(soundPolicy, 'merchantNewOrder', row?.soundEnabled !== false, row?.soundReady ?? [])
+          : null;
+        const key = file ?? '';
+        if (!byFile.has(key)) byFile.set(key, []);
+        byFile.get(key).push(token);
+      }
       for(const [file,chosen] of byFile){
         const base=group.device?devicePolicy.deviceMessage(multicastMessage,chosen):{...multicastMessage,tokens:chosen};
         const payload=require('../utils/notification-sound-message').applySound(base,file||null,'merchant_orders');
