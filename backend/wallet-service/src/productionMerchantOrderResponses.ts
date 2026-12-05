@@ -9,6 +9,7 @@ import { createMerchantPendingResponse, MerchantResponseActor } from './merchant
 import { quoteHash } from './deliveryQuoteRecord';
 import { composeDispatchTransaction } from './dispatchTransaction';
 
+const { parseAnalyticsPeriod, readMerchantAnalytics } = require('../../shared/merchant-analytics.cjs');
 const { createAuthenticator } = require('../../../infrastructure/production/merchant-profile/authenticate.cjs');
 const responsePath = '/merchant/order/{orderId}/{action}';
 const listPath = '/merchant/orders/{businessId}';
@@ -244,6 +245,26 @@ export function createProductionMerchantOrderResponses(options: {
           return undefined;
         };
         const device = await check();
+        if (event.queryStringParameters?.view === 'analytics') {
+          if (authorizeDevice) return failure(403,'OWNER_REQUIRED','الإحصاءات متاحة لمالك الفرع.');
+          const period = parseAnalyticsPeriod(event.queryStringParameters);
+          if (!period) return failure(400,'INVALID_ANALYTICS_PERIOD','فترة الإحصاءات غير صالحة.');
+          try {
+            const analytics = await readMerchantAnalytics({
+              query: (input: ConstructorParameters<typeof QueryCommand>[0]) => db.send(new QueryCommand(input)),
+              ordersTable: tables.orders,
+              favoritesTable: 'wizz-production-Favorites',
+              businessId: branchId,
+              period,
+            });
+            await check();
+            return reply(200,{success:true,analytics});
+          } catch (error: any) {
+            if (error.status) throw error;
+            console.error('Merchant analytics failed', { name: error.name });
+            return failure(503,'ANALYTICS_UNAVAILABLE','تعذر تحميل إحصاءات الفرع.');
+          }
+        }
         const orders = await listOrders(db,tables,branchId,device?.receptionOnly ? 'pending' : status,device);
         if (!device) {
           const driverPhotos = new Map<string, Promise<void>>();

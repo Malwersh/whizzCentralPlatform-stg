@@ -767,6 +767,22 @@
             "Projection": {
               "ProjectionType": "ALL"
             }
+          },
+          {
+            "IndexName": "businessId-userId-index",
+            "KeySchema": [
+              {
+                "AttributeName": "businessId",
+                "KeyType": "HASH"
+              },
+              {
+                "AttributeName": "userId",
+                "KeyType": "RANGE"
+              }
+            ],
+            "Projection": {
+              "ProjectionType": "KEYS_ONLY"
+            }
           }
         ]
       }
