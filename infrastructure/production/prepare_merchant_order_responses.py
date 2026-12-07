@@ -71,6 +71,7 @@ def build(include_orders=False):
     if include_orders:
         from prepare_customer_storefront import table
         s.append(allow('dynamodb:Query', table('Orders/index/GSI_BusinessId')))
+        s.append(allow('dynamodb:Query', table('Favorites/index/businessId-userId-index')))
         add('Orders','AWS::ApiGateway::Resource',{'RestApiId':ref('Api'),'ParentId':ref('Merchant'),'PathPart':'orders'})
         add('Business','AWS::ApiGateway::Resource',{'RestApiId':ref('Api'),'ParentId':ref('Orders'),'PathPart':'{businessId}'})
         method = {**resources['Respond']['Properties'], 'ResourceId':ref('Business'), 'HttpMethod':'GET'}
