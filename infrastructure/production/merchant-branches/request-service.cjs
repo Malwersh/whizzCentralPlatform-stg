@@ -1,11 +1,12 @@
 'use strict';
 const {createService}=require('./branch-drafts.cjs');
 const assets=require('./assets.cjs');
+const {search}=require('./merchant-address-search.cjs');
 const {listOwnedBusinesses}=require('./owned-businesses.cjs');
 const TABLES=Object.freeze({platform:'wizz-production-MerchantPlatform',policy:'wizz-production-PlatformStaff',lifecycle:'wizz-production-AccountDeletion'});
 const failure=(code,status)=>Object.assign(Error(code),{code,status});
 function phone(value){if(typeof value!=='string'||!/^\+9647\d{9}$/.test(value))throw failure('INVALID_PHONE',400);return value;}
-function createRequestService({db,sdk,regions,authenticate}){
+function createRequestService({db,sdk,regions,authenticate,searchAddresses=search}){
  const core=createService({sdk,regions,tables:TABLES});
  return async event=>{
   const {sub,user}=await authenticate(event);
@@ -18,6 +19,7 @@ function createRequestService({db,sdk,regions,authenticate}){
   const life=await db.send(new sdk.GetCommand({TableName:TABLES.lifecycle,Key:{pk:'ACCOUNT_LIFECYCLE#MERCHANT#'+sub,sk:'META'},ConsistentRead:true}));
   if(life.Item)throw failure('ACCOUNT_CLOSING',403);
   if(path==='/auth/branch-drafts/regions')return regions.list();
+  if(method==='GET'&&path==='/auth/branch-drafts'&&event.queryStringParameters?.view==='location-search')return searchAddresses(event.queryStringParameters);
   if(path==='/auth/user-businesses')return listOwnedBusinesses({db,sdk,sub});
   let input={};
   if(method==='POST'){
