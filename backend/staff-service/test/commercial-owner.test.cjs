@@ -17,4 +17,28 @@ test('settlement consent envelope uses the same live access-token identity check
  const e={...event(),action:'settlement_schedule_owner',input:{branchId:'branch1'}};const result=await handle(c,e);assert.equal(result.statusCode,200);assert.deepEqual(result.result.proposals,[]);
  c.cognito.send=async()=>({UserAttributes:[{Name:'sub',Value:'different'},{Name:'phone_number_verified',Value:'true'}]});assert.equal((await handle(c,e)).statusCode,401);
 });
-test('financial lock denies commercial reads before loading terms without an owner capability',async()=>{const c={...context(),financialLockEnabled:true};c.db.send=()=>{throw Error('must not read terms');};const r=await handle(c,event());assert.equal(r.statusCode,403);assert.equal(r.code,'PAYOUT_FINANCIAL_UNLOCK_REQUIRED');});
+test('financial lock denies commercial reads before loading terms without an owner capability',async()=>{const c={...context(),financialLockEnabled:true};c.db.send=()=>{throw Error('must not read terms');};const r=await handle(c,{...event(),input:{businessId:'branch',view:'pending-sharing'}});assert.equal(r.statusCode,403);assert.equal(r.code,'PAYOUT_FINANCIAL_UNLOCK_REQUIRED');});
+
+
+test('verified branch owner can read and consent to a versioned agreement without unlocking the wallet',async()=>{
+ const {fixture,save,decision,editor,call,P}=require('./helpers/commercial-fixture.cjs');
+ const f=fixture();
+ const draft=await call(f,editor(),save());
+ const c={...context(),...f.ctx,financialLockEnabled:true,goodsFundingEnabled:true,deliveryFundingEnabled:true};
+ f.put(P,{pk:'BRANCH#branch',sk:'COMMERCIAL#FUNDING#other',recordPk:'FUNDING#other',kind:'FUNDING',ownerId:'owner'});
+ for(const input of [{businessId:'branch'},{businessId:'branch',view:'agreement'}]){
+  const r=await handle(c,{...event(),input});
+  assert.equal(r.statusCode,200);
+  assert.deepEqual(r.result.items.map(item=>item.draft.kind),['AGREEMENT']);
+  assert.equal(r.result.items[0].draft.hash,draft.hash);
+  assert.equal(r.result.items[0].ownerAccepted,false);
+ }
+ const r=await handle(c,{...event(),httpMethod:'POST',input:decision(draft,'ACCEPT_AGREEMENT')});
+ assert.equal(r.statusCode,200);
+ assert.equal((await handle(c,event())).result.items[0].ownerAccepted,true);
+
+ const other={...c,verify:async()=>({sub:'other'}),cognito:{send:async()=>({UserAttributes:[{Name:'sub',Value:'other'},{Name:'phone_number_verified',Value:'true'}]})}};
+ assert.equal((await handle(other,{...event(),input:{businessId:'branch',view:'agreement'}})).statusCode,404);
+ assert.equal((await handle(other,{...event(),httpMethod:'POST',input:decision(draft,'ACCEPT_AGREEMENT')})).statusCode,404);
+ assert.equal((await handle(c,{...event(),httpMethod:'POST',input:{...decision(draft,'ACCEPT_AGREEMENT'),action:'ACCEPT_FUNDING'}})).code,'PAYOUT_FINANCIAL_UNLOCK_REQUIRED');
+});

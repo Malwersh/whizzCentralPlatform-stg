@@ -15,8 +15,18 @@ async function handle(ctx,event){
   // Do not force a second phone login solely because auth_time is older than five minutes.
   const owner={subjectId:claims.sub,authTime:claims.auth_time,revalidate:async()=>{const live=await ctx.cognito.send(new GetUserCommand({AccessToken:event.accessToken}));const a=Object.fromEntries((live.UserAttributes||[]).map(x=>[x.Name,x.Value]));if(a.sub!==claims.sub||a.phone_number_verified!=='true')throw Object.assign(Error('UNAUTHORIZED'),{status:401});return a;}};
   let result;
-  if(event.action==='settlement_schedule_owner')result=await require('./settlement-schedules').owner(ctx,claims.sub,event.httpMethod,event.input,owner);
-  else if(ctx.financialLockEnabled===true){
+  const input=event.input;
+  // Older clients requested the branch agreement without a view or financial session.
+  const legacyAgreementRead=ctx.financialLockEnabled===true&&Object.keys(input||{}).join(',')==='businessId';
+  const agreementRead=event.httpMethod==='GET'&&(input?.view==='agreement'||legacyAgreementRead);
+  const agreementConsent=event.httpMethod==='POST'&&input?.action==='ACCEPT_AGREEMENT';
+  if(event.action==='settlement_schedule_owner')result=await require('./settlement-schedules').owner(ctx,claims.sub,event.httpMethod,input,owner);
+  else if(agreementRead||agreementConsent){
+   const {financialAccess,...body}=input;
+   if(agreementRead&&body.view==='agreement')delete body.view;
+   result=await require('./commercial-management').service(
+    {...ctx,ownerAgreementOnly:true},{kind:'OWNER',sub:claims.sub},event.httpMethod,body);
+  }else if(ctx.financialLockEnabled===true){
    if(!event.input||typeof event.input.businessId!=='string'||Object.prototype.hasOwnProperty.call(event.input,'branchId'))throw Object.assign(Error('PAYOUT_FINANCIAL_INVALID_REQUEST'),{status:400});
    const gate=await require('./merchant-financial-access').createAccess(ctx,owner).protect({...event.input,branchId:event.input.businessId});
    const {branchId,...body}=gate.body;

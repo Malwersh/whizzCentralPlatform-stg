@@ -292,6 +292,7 @@ Resources:
           PUSH_TOKENS_TABLE: !Sub WizzCentral_PushDeviceTokens_${Environment}
           FIREBASE_ADMIN_SA_SECRET_ID: !Sub wizz/${Environment}/firebase/admin-service-account
           STAGE: !Ref Environment
+          MERCHANT_INBOX_TABLE: !If [IsSandboxStaging, staging-MerchantInbox, !Ref AWS::NoValue]
           FINANCIAL_COD_ACCOUNT_ID: !Ref AWS::AccountId
           FINANCIAL_COD_NOTIFICATIONS_MODE: 'OFF'
           DISPATCH_RESPONSE_NOTIFICATIONS_MODE: 'OFF'
@@ -301,6 +302,28 @@ Resources:
         - !If
           - IsSandboxStaging
           - Statement:
+              - Effect: Allow
+                Action: [dynamodb:PutItem, dynamodb:GetItem]
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/staging-MerchantInbox
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/WhizzMerchants_Businesses
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/staging-AccountDeletion
+                Condition:
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ['ACCOUNT_LIFECYCLE#MERCHANT#*', 'BUSINESS_LIFECYCLE#MERCHANT#*']
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/staging-MerchantPlatform
+                Condition:
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ['MERCHANT_PAYOUT#*', 'MERCHANT_FINANCIAL_PUSH#*']
               - Effect: Allow
                 Action: dynamodb:GetItem
                 Resource:

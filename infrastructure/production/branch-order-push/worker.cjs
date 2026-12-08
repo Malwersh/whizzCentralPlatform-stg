@@ -3,6 +3,8 @@
 const {GetCommand,QueryCommand,UpdateCommand,DeleteCommand} = require('@aws-sdk/lib-dynamodb');
 const {unmarshall} = require('@aws-sdk/util-dynamodb');
 const {randomUUID} = require('node:crypto');
+const {merchantOrderNotice} = require('../../../backend/src/utils/merchant-order-notice-copy');
+const {recordNotice} = require('../../../backend/wallet-service/notification-worker/merchant-inbox');
 const {allowed} = require('../../../backend/src/utils/branch-device-push');
 const {readPolicy,soundFile} = require('../../../backend/src/handlers/notification-sound-policy');
 const {applySound} = require('../../../backend/src/utils/notification-sound-message');
@@ -20,15 +22,15 @@ function change(record) {
       order.SK!=='META' || order.storeId!==order.businessId) return;
   const result={orderId:order.orderId,businessId:order.businessId,source:order};
   const previous=record.dynamodb.OldImage ? unmarshall(record.dynamodb.OldImage) : undefined;
-  if (record.eventName==='INSERT' && order.status==='pending') return {...result,action:'new_order',title:'طلب جديد',collapse:'new'};
+  if (record.eventName==='INSERT' && order.status==='pending') return {...result,action:'new_order',collapse:'new'};
   if (record.eventName!=='MODIFY' || !previous) return;
   const state=order.exceptionCancellation?.state, oldState=previous.exceptionCancellation?.state;
   if (state==='REQUESTED' && oldState!==state && id(order.exceptionCancellation.requestId)) {
-    return {...result,action:'customer_cancellation_requested',title:'طلب إلغاء بانتظار المراجعة',collapse:order.exceptionCancellation.requestId};
+    return {...result,action:'customer_cancellation_requested',collapse:order.exceptionCancellation.requestId};
   }
   if (order.status==='cancelled' && previous.status!=='cancelled' &&
       (order.canceledBy==='customer' || state==='CANCELLED')) {
-    return {...result,action:'order_cancellation_confirmed',title:'أُلغي الطلب',collapse:'cancelled'};
+    return {...result,action:'order_cancellation_confirmed',collapse:'cancelled'};
   }
 }
 
@@ -60,7 +62,7 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
     await sendTarget(notice,row,sound,row.fcmToken,row.branchDeviceId);
   }
 
-  async function sendOwner(notice,sound) {
+  async function activeOwner(notice) {
     const branch=await read(db,tables.merchants,{businessId:notice.businessId});
     const owner=branch?.ownerId;
     if (!id(owner) || branch.cognitoUserId!==owner || branch.status!=='approved' ||
@@ -68,6 +70,12 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
     for (const pk of ['ACCOUNT_LIFECYCLE#MERCHANT#'+owner,'BUSINESS_LIFECYCLE#MERCHANT#'+notice.businessId]) {
       if (await read(db,tables.deletion,{pk,sk:'META'})) return;
     }
+    return owner;
+  }
+
+  async function sendOwner(notice,sound) {
+    const owner = await activeOwner(notice);
+    if (!owner) return;
     let cursor;
     do {
       const page=await db.send(new QueryCommand({
@@ -111,9 +119,15 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
       if (existing?.deliveredAt) return;
       throw Error('ORDER_NOTICE_RETRY_PENDING');
     }
+    const orderNumber = notice.source.orderNumber;
+    const cancellationRequestId = notice.source.exceptionCancellation?.requestId;
     const base={
-      token,notification:{title:notice.title,body:row.branchDeviceId?'افتح جهاز الفرع لمتابعة الطلب.':'افتح تطبيق المطعم لمتابعة الطلب.'},
-      data:{type:'merchant_order',action:notice.action,businessId:notice.businessId,orderId:notice.orderId,eventId},
+      token,notification:merchantOrderNotice(notice.action, notice.source.status, orderNumber),
+      data:{type:'merchant_order',action:notice.action,businessId:notice.businessId,orderId:notice.orderId,eventId,
+        ...(id(orderNumber) && {orderNumber}),
+        ...(id(cancellationRequestId) && {cancellationRequestId}),
+        ...(!row.branchDeviceId && {subjectId:row.subjectId}),
+      },
       android:{priority:'high',ttl:noticeAge*1000,notification:{tag:eventId}},
       apns:{headers:{'apns-priority':'10','apns-push-type':'alert','apns-collapse-id':eventId.slice(-48),
         'apns-expiration':String(at+noticeAge)},payload:{aps:{'content-available':1}}},
@@ -155,7 +169,21 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
         const at=record.dynamodb?.ApproximateCreationDateTime;
         if (!Number.isFinite(at) || Math.floor(now()/1000)-at>=noticeAge) continue;
         const notice=change(record);
-        if (!notice || !await checkOrder(notice)) continue;
+        if (!notice) continue;
+        if (process.env.MERCHANT_INBOX_TABLE) {
+          const owner = await activeOwner(notice);
+          const current = await read(db,tables.orders,{PK:'ORDER#'+notice.orderId,SK:'META'});
+          if (owner && current?.orderId === notice.orderId && current.businessId === notice.businessId &&
+              current.storeId === notice.businessId && !current.isDeleted && !current.deletedAt && !current.deletionRequestId) {
+            const orderNumber = notice.source.orderNumber;
+            await recordNotice(db, {branch:notice.businessId, owner,
+              eventId:'order:'+digest([notice.orderId,notice.action,notice.collapse].join('\0')),
+              type:'merchant_order', ...merchantOrderNotice(notice.action,notice.source.status,orderNumber),
+              data:{action:notice.action,orderId:notice.orderId,orderNumber,
+                cancellationRequestId:notice.source.exceptionCancellation?.requestId}});
+          }
+        }
+        if (!await checkOrder(notice)) continue;
         let cursor,sound;
         do {
           const page=await db.send(new QueryCommand({TableName:tables.registry,IndexName:'BusinessIdIndex',
@@ -169,10 +197,8 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
           }
           cursor=page.LastEvaluatedKey;
         } while (cursor);
-        if (notice.action==='new_order') {
-          sound??=await policy();
-          await sendOwner(notice,sound);
-        }
+        if (notice.action==='new_order') sound??=await policy();
+        await sendOwner(notice,sound);
       } catch (error) {
         console.warn('Merchant branch order notice deferred',{code:error.code??error.name});
         batchItemFailures.push({itemIdentifier:record.dynamodb.SequenceNumber});
