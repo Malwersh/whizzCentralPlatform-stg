@@ -3,6 +3,7 @@ import argparse,hashlib,json,re,shutil
 from pathlib import Path
 from build_cash_review_portal import cash_review_assets, PAGE as CASH_WORKSPACE
 from build_order_returns_portal import order_return_assets, PAGE as RETURN_WORKSPACE
+from build_admin_pricing_portal import pricing_assets, PAGE as PRICING_WORKSPACE
 ROOT=Path(__file__).resolve().parent
 REPO=ROOT.parent.parent
 PLATFORM_PAGES=(
@@ -11,18 +12,32 @@ PLATFORM_PAGES=(
  'pages/order-monitoring.html', 'pages/pickup-issues.html', RETURN_WORKSPACE, CASH_WORKSPACE,
  'pages/customer-home.html','pages/customer-interfaces.html','pages/merchants.html','pages/merchant-settlements.html',
  'pages/cancellation-compensation.html','pages/order-complaints.html','pages/benefits.html','pages/platform-campaigns.html',
- 'pages/shared-funding.html',
+ 'pages/shared-funding.html', PRICING_WORKSPACE,
 )
 NAVIGATION_GROUPS=(
- ('المتابعة', (('dashboard','الرئيسية'),)),
- ('التشغيل', (('order-monitoring','متابعة الطلبات'),('pickup-issues','بلاغات الاستلام'),('order-returns','المرتجعات بعد الاستلام'),('order-cancellation','طلبات الإلغاء'),('order-complaints','شكاوى الطلبات'),('drivers','السائقون'),('merchants','المطاعم والفروع'),('regions','مناطق الخدمة'))),
- ('المالية', (('merchant-settlements','مستحقات المطاعم والصرف'),('wallets','المحافظ'),('customer-cash-review','مراجعة النقد ورد المبالغ'))),
- ('تطبيق الزبون', (('customer-home','واجهات تطبيق الزبون'),)),
- ('العروض والتجربة', (('benefits','مزايا الزبائن'),
-                      ('platform-campaigns','حملات الخصم'),('shared-funding','التمويل المشترك للعروض'))),
- ('الإعدادات', (('merchant-onboarding','الأنشطة واتفاقية الشراكة'),
-                ('legal-documents','سياسات التطبيقات'),('account-security','حماية الحساب'),('notification-sounds','أصوات الإشعارات واستقبال الطلبات'),('driver-delivery-settings','خريطة السائق والتوصيل'))),
+ ('المتابعة والدعم', (('dashboard','الرئيسية'),)),
+ ('تشغيل الطلبات', (('order-monitoring','متابعة الطلبات'),
+                    ('pickup-issues','بلاغات قبل الاستلام'),
+                    ('order-cancellation','طلبات الإلغاء'),
+                    ('order-returns','المرتجعات بعد الاستلام'))),
+ ('الزبائن وتطبيق الزبون', (('customer-home','واجهات تطبيق الزبون'),
+                           ('order-complaints','شكاوى الطلبات'),('benefits','مزايا الزبائن'))),
+ ('السائقون وتطبيق السائق', (('drivers','السائقون'),
+                            ('driver-delivery-settings','خريطة السائق والتوصيل'))),
+ ('المطاعم وتطبيق المطعم', (('merchants','المطاعم والفروع'),
+                            ('merchant-onboarding','الأنشطة واتفاقية الشراكة'),
+                            ('merchant-settlements','مستحقات المطاعم والصرف'))),
+ ('العروض والحملات', (('platform-campaigns','حملات الخصم'),
+                     ('shared-funding','التمويل المشترك للعروض'))),
+ ('مالية الشركة', (('wallets','المحافظ'),('customer-cash-review','مراجعة النقد ورد المبالغ'))),
+ ('الإعدادات العامة', (('regions','مناطق الخدمة'),('delivery-pricing','التسعير والعمولات'),('legal-documents','سياسات التطبيقات'),
+                       ('notification-sounds','أصوات الإشعارات واستقبال الطلبات'))),
 )
+NAVIGATION_ALIASES={
+ 'pages/customer-interfaces.html':'pages/customer-home.html',
+ 'pages/cancellation-compensation.html':'pages/order-cancellation.html',
+}
+
 SHELL_ASSETS=('portal.css','portal.js','platform-shell.js','dashboard.css')
 BRAND_ASSET='assets/brand/wizz-wordmark-yellow.png'
 SETTLEMENT_SCRIPTS=(
@@ -51,29 +66,42 @@ def platform_shell_revision():
  sources=[ROOT/'admin-web'/name for name in SHELL_ASSETS]+[REPO/'frontend'/BRAND_ASSET]
  return hashlib.sha256(b''.join(path.read_bytes() for path in sources)).hexdigest()[:12]
 
-def render_platform_page(content,name,revision,*,support_enabled=False,staff_management=False,audit_enabled=False,company_accounts=False,driver_cash_payout=False):
- nav=['<nav aria-label="أقسام الإدارة">']
- administration=(('staff','الموظفون والصلاحيات'),)+(('audit-trail','سجل التدقيق'),) if audit_enabled else (('staff','الموظفون والصلاحيات'),)
- groups=(*NAVIGATION_GROUPS,('الإدارة',administration)) if staff_management else NAVIGATION_GROUPS
- if company_accounts:
-  groups=tuple((label,links+(('financial-management','حسابات الشركة'),) if label=='المالية' else links) for label,links in groups)
+def render_platform_navigation(name, *, support_enabled=False, staff_management=False,
+                               audit_enabled=False, company_accounts=False, driver_cash_payout=False):
+ groups={label:list(links) for label,links in NAVIGATION_GROUPS}
+ if support_enabled:
+  groups['المتابعة والدعم'].append(('support','محادثات الدعم'))
  if driver_cash_payout:
-  groups=tuple((label,links+(('driver-cash-payouts','صرف رصيد السائقين'),) if label=='المالية' else links) for label,links in groups)
- for label,links in groups:
-  nav.append(f'<span class="nav-group-label">{label}</span>')
+  groups['السائقون وتطبيق السائق'].append(('driver-cash-payouts','صرف رصيد السائقين'))
+ if company_accounts:
+  groups['مالية الشركة'].insert(0,('financial-management','حسابات الشركة والصناديق'))
+ groups['إدارة المنصة']=[('account-security','حماية الحساب')]
+ if staff_management:
+  groups['إدارة المنصة'].insert(0,('staff','الموظفون والصلاحيات'))
+ if audit_enabled:
+  groups['إدارة المنصة'].insert(1,('audit-trail','سجل التدقيق'))
+ active_page=NAVIGATION_ALIASES.get(name,name)
+ nav=['<nav aria-label="أقسام الإدارة">']
+ for label,links in groups.items():
+  nav.append(f'<div class="platform-nav-group" role="group" aria-label="{label}">')
+  nav.append(f'<span class="nav-group-label" aria-hidden="true">{label}</span>')
   for slug,title in links:
    page=f'pages/{slug}.html'
-   active=' aria-current="page"' if page==name else ''
+   active=' aria-current="page"' if page==active_page else ''
    nav.append(f'<a href="/{page}"{active}>{title}</a>')
-  if label=='المتابعة' and support_enabled:
-   active=' aria-current="page"' if name=='pages/support.html' else ''
-   nav.append(f'<a href="/pages/support.html"{active}>محادثات الدعم</a>')
+  nav.append('</div>')
  nav.append('</nav>')
+ return ''.join(nav)
+
+def render_platform_page(content,name,revision,*,support_enabled=False,staff_management=False,audit_enabled=False,company_accounts=False,driver_cash_payout=False):
+ nav=render_platform_navigation(name,support_enabled=support_enabled,staff_management=staff_management,
+                                audit_enabled=audit_enabled,company_accounts=company_accounts,
+                                driver_cash_payout=driver_cash_payout)
  sidebar=('<aside class="platform-sidebar" aria-label="القائمة الرئيسية">'
           '<a class="platform-brand" href="/pages/dashboard.html" aria-label="شركة الانطلاق الخاطف، منصة الإدارة، الصفحة الرئيسية">'
           f'<img src="/{BRAND_ASSET}?v={revision}" alt="" width="2413" height="1024">'
           '<span>شركة الانطلاق الخاطف</span>'
-          '<span class="platform-brand-caption">منصة الإدارة</span></a>'+''.join(nav)+
+          '<span class="platform-brand-caption">منصة الإدارة</span></a>'+nav+
           '<div class="platform-sidebar-footer"><button class="platform-logout" type="button">تسجيل الخروج</button></div></aside>')
  content,wrapped=re.subn(r'<aside class="platform-sidebar"[^>]*>.*?</aside>',lambda _:sidebar,content,count=1,flags=re.S)
  if not wrapped:
@@ -208,6 +236,9 @@ def build(output,vendors,*,support_socket_url=None,staff_management=False,audit_
   revision=hashlib.sha256(content).hexdigest()[:12]
   driver_page=driver_page.replace(f'/{name}"',f'/{name}?v={revision}"')
  write('pages/drivers.html',driver_page)
+ write('home-topic-editor.css',(REPO/'frontend/home-topic-editor.css').read_bytes())
+ write('home-topic-editor.js',(REPO/'frontend/home-topic-editor.js').read_bytes())
+ write('public-menu-categories.js',(REPO/'frontend/public-menu-categories.js').read_bytes())
  write('merchant-staff-policy.js',(ROOT/'admin-web/merchant-staff-policy.js').read_bytes())
  merchants=(output/'pages/merchants.html').read_text()
  for name in ('merchants.css','merchants.js','merchant-staff-policy.js','merchant-commercial.js'):
@@ -294,7 +325,7 @@ def build(output,vendors,*,support_socket_url=None,staff_management=False,audit_
  editor=re.sub(r"RECENT_AUTH_REQUIRED:'[^']*'", "RECENT_AUTH_REQUIRED:'يلزم تحقق أمني حديث للنشر فقط. مسودتك المحفوظة باقية؛ أعد تسجيل الدخول ثم انشرها دون إعادة الحفظ.'", editor)
  write('customer-legal-settings-344.js',editor)
  for name in ['wizz-primary.png','wizz-wordmark-blue.png']:write('assets/brand/'+name,(front/'assets/brand'/name).read_bytes())
- for name,data in {**order_return_assets(),**cash_review_assets()}.items():write(name,data)
+ for name,data in {**order_return_assets(),**cash_review_assets(),**pricing_assets()}.items():write(name,data)
  write('platform-shell.js',(ROOT/'admin-web/platform-shell.js').read_bytes())
  pages=PLATFORM_PAGES
  if staff_management:

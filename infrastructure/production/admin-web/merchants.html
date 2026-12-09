@@ -10,6 +10,7 @@
   <script src="/assets/js/auth-utils.js"></script>
   <script defer src="/merchant-staff-policy.js"></script>
   <script defer src="/merchants.js"></script>
+  <script defer src="/public-menu-categories.js"></script>
   <script defer src="/merchant-commercial.js"></script>
 </head>
 <body>
@@ -25,6 +26,18 @@
     <button type="button" role="tab" aria-selected="false" aria-controls="lifecycle-panel" id="lifecycle-tab" tabindex="-1">الملكية والإغلاق</button>
     <button type="button" role="tab" aria-selected="false" aria-controls="staff-policy-panel" id="staff-policy-tab" tabindex="-1">صلاحيات الموظفين</button>
   </div>
+  <details id="public-menu-categories" class="merchant-menu-categories">
+    <summary>أقسام المنيو العامة</summary>
+    <p>تظهر هذه الأقسام لكل المطاعم عند اختيار قسم لمنتج جديد.</p>
+    <p><a href="/pages/customer-home.html#classifications-heading">إدارة تصنيفات البحث في واجهة الزبون</a></p>
+    <ul></ul>
+    <form hidden>
+      <label for="public-menu-category-name">اسم القسم</label>
+      <input id="public-menu-category-name" name="name" required maxlength="100" placeholder="مثل وجبات رئيسية">
+      <button type="submit" class="merchant-secondary">إضافة قسم عام</button>
+    </form>
+    <p role="status" aria-live="polite"></p>
+  </details>
   <p id="merchant-notice" role="status" aria-live="polite"></p>
   <section id="applications-panel" role="tabpanel" aria-labelledby="applications-tab">
     <h2>طلبات بانتظار المراجعة</h2>

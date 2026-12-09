@@ -26,7 +26,7 @@ function instant(v: unknown): number {
  * fences MUST join the order transaction alongside usage/budget reservations.
  * No client-supplied policy selection or copied eligibility facts are trusted.
  */
-export function createStagingDeliveryFundingReader(options: {db: Pick<DynamoDBDocumentClient, 'send'>; now?: () => number; lifecycleReadMode?: 'GET' | 'CONDITION_CHECK'}) {
+export function createStagingDeliveryFundingReader(options: {db: Pick<DynamoDBDocumentClient, 'send'>; now?: () => number; lifecycleReadMode?: 'GET' | 'CONDITION_CHECK'; storefrontPreview?: boolean}) {
   const {db} = options, now = options.now ?? Date.now;
   const {platform, policy: staff, branches, deletion} = checkoutTables();
   if(options.lifecycleReadMode!==undefined&&!['GET','CONDITION_CHECK'].includes(options.lifecycleReadMode))return fail();
@@ -45,7 +45,7 @@ export function createStagingDeliveryFundingReader(options: {db: Pick<DynamoDBDo
       if (branch.businessId !== r.branchId || !quoteEntityIdValid(branch.ownerId) || branch.cognitoUserId !== branch.ownerId ||
           !quoteEntityIdValid(branch.organizationId) || branch.isActive !== true || branch.status !== 'approved' ||
           branch.deletionRequestId != null || branch.deletedAt != null || branch.isDeleted === true || branch.platformSuspended === true || branch.ordersBlocked === true ||
-          (branch.onboardingSchemaVersion !== undefined && (branch.onboardingComplete !== true || branch.acceptingOrders !== true))) return fail();
+          (branch.onboardingSchemaVersion !== undefined && (branch.onboardingComplete !== true || (options.storefrontPreview !== true && branch.acceptingOrders !== true)))) return fail();
       const orgKey = {pk:'PERSON#'+branch.ownerId, sk:'ORGANIZATION#'+branch.organizationId};
       const key = {pk:'DELIVERY_FUNDING#'+r.policyPin.policyId, sk:'CURRENT'};
       const [org,current] = await Promise.all([get(platform,orgKey),get(staff,key)]);

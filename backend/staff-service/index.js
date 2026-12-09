@@ -90,6 +90,11 @@ async function handler(event){
   if(path==='/staff/pricing'||path.startsWith('/staff/pricing/'))return response(200,await require('./delivery-pricing').route({db,table,employee,guard,audit,enrolled,recent,claims,query:event.queryStringParameters},actor,method,path,input));
   if(path==='/staff/merchants/staff-policy'||path.startsWith('/staff/merchants/staff-policy/'))return response(200,await require('./merchant-staff-policy').route({db,table,guard,audit,enrolled,recent,claims,query:event.queryStringParameters},actor,method,path,input));
   if(path==='/staff/merchants/changes')return response(200,await require('./merchant-changes').route({db,table,guard,audit},actor,method,input));
+  if(['/staff/merchants/menu-categories','/staff/merchants/menu-categories/create'].includes(path)){
+   if(method!==(path.endsWith('/create')?'POST':'GET'))throw fail('METHOD_NOT_ALLOWED',405);
+   return response(200,await require('./public-menu-categories').route({db,table:'WhizzMerchants_Categories',allowed,guard,audit},actor,method,input));
+  }
+  if(path==='/staff/merchants/catalog')return response(200,await require('./merchant-catalog').route({db},actor,method,event.queryStringParameters));
   if(path==='/staff/merchants/control')return response(200,await require('./merchant-control').route({db,table,guard,audit},actor,method,input));
   if(['/staff/merchants/ownership-transfer','/staff/merchants/ownership-transfer/reject','/staff/merchants/ownership-transfer/approve','/staff/merchants/ownership-transfer/preflight','/staff/merchants/ownership-transfer/approve-settlement'].includes(path)){
   return response(200,await require('./merchant-ownership-review').route({db,guard,audit,query:event.queryStringParameters,authenticatedAt:claims.auth_time},actor,method,path,input));

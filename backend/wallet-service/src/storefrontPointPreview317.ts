@@ -27,10 +27,10 @@ export function createStagingPointStorefrontPreview317(options:{db:Pick<DynamoDB
   let expires=Math.min(Date.parse(priced.binding.route.expiresAt),rule.effectiveTo===null?Infinity:Date.parse(rule.effectiveTo as string));
   // Resolve genuine accepted agreements through the same lifecycle/terms reader as checkout.
   // Personal campaigns are intentionally deferred until an authenticated basket exists.
-  if(priced.context.merchantId!=='UNBOUND_MERCHANT'){
+  if(options.catalogPreview!==true&&priced.context.merchantId!=='UNBOUND_MERCHANT'){
    const branch=(await db.send(new GetCommand({TableName:tables.branches,Key:{businessId:r.branchId},ConsistentRead:true}))).Item;
    if(!branch||branch.organizationId!==priced.context.merchantId)return fail('DELIVERY_POLICY_UNAVAILABLE');
-   const reader=createStagingDeliveryFundingReader({db,now,lifecycleReadMode:'GET'});
+   const reader=createStagingDeliveryFundingReader({db,now,lifecycleReadMode:'GET',storefrontPreview:true});
    let cursor:Row|undefined,count=0,active=0;const seen=new Set<string>();const matches:Row[]=[];
    for(let page=0;page<4;page++){
     const q=await db.send(new QueryCommand({TableName:tables.platform,KeyConditionExpression:'pk=:pk AND begins_with(sk,:prefix)',ExpressionAttributeValues:{':pk':'BRANCH#'+r.branchId,':prefix':'COMMERCIAL#DELIVERY#'},ConsistentRead:true,Limit:25,...(cursor?{ExclusiveStartKey:cursor}:{})}));
