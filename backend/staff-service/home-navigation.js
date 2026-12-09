@@ -6,7 +6,7 @@ const ICONS=['grid','restaurant','store','cafe','grocery','sweets','pizza','chic
 const ACTIVITIES=['restaurant','store','cafe','grocery','sweets'];
 function validate(value){
  if(value==null)return null;
- if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.enabled!=='boolean'||!Array.isArray(value.items)||value.items.length<1||value.items.length>20)throw fail('Invalid navigation strip.');
+ if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.enabled!=='boolean'||!Array.isArray(value.items)||value.items.length<1||value.items.length>51)throw fail('Invalid navigation strip.');
  const seen=new Set();const items=value.items.map(r=>{
   if(!r||!id(r.id)||seen.has(r.id)||typeof r.label!=='string'||!r.label.trim()||r.label.length>35||/[<>\u0000-\u001f\u202a-\u202e\u2066-\u2069]/i.test(r.label))throw fail('Invalid navigation label or ID.');seen.add(r.id);
   if(!['all','activity','cuisine','brand'].includes(r.kind)||typeof r.enabled!=='boolean'||!['all','guest','signedIn'].includes(r.audience)||!ICONS.includes(r.icon))throw fail('Invalid navigation kind.');
@@ -19,6 +19,7 @@ function validate(value){
   if(r.kind==='all'&&(!r.enabled||r.audience!=='all'||r.regionIds.length||startAt||endAt))throw fail('All category must remain available.');
   return {id:r.id,label:r.label.trim(),kind:r.kind,value:r.value,enabled:r.enabled,audience:r.audience,regionIds:r.regionIds,icon:r.icon,imageKey,startAt,endAt,parentActivities};
  });
+ if(items.filter(r=>['cuisine','brand'].includes(r.kind)).length>20||items.filter(r=>r.kind==='activity').length>30)throw fail('Invalid navigation strip.');
  if(items.filter(r=>r.kind==='all').length!==1||items[0].kind!=='all')throw fail('Keep All first and available.');
  if(['activitiesEnabled','topicsEnabled'].some(k=>value[k]!=null&&typeof value[k]!=='boolean'))throw fail('Invalid strip visibility.');
  return {enabled:value.enabled,activitiesEnabled:value.activitiesEnabled??true,topicsEnabled:value.topicsEnabled??true,items};

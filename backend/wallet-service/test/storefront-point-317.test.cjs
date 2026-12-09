@@ -14,6 +14,24 @@ function setup(){
 }
 test('guest point uses actual road and minimum without address/profile/financial writes or quote IDs',async()=>{const f=setup(),r=await f.preview();assert.equal(r.customerDeliveryFee.minorAmount,3100000);assert.equal(r.roadDistanceMeters,2100);assert.equal(r.minimumOrderAmountIqd,10000);assert.equal(r.preparationMinutes,20);assert.deepEqual(r.destination,point);assert.equal(r.informationalOnly,true);assert.equal(r.requiresFinalConfirmation,true);assert.equal(f.transactions.length,0);assert.equal(f.saved.size,0);assert(!f.calls.some(c=>['WizzUser_addresses_staging','WizzUser_users_staging'].includes(c.TableName)));assert(!('quoteId'in r));assert(!('addressId'in r));assert(!JSON.stringify(r).includes('owner1'));});
 test('public preview does not weaken existing owned-address pricing',async()=>{const f=setup();f.address.userId='foreign';await assert.rejects(f.context.calculate({branchId:'b1',addressId:'a1'}),/ADDRESS_UNAVAILABLE/);assert.equal((await f.preview()).informationalOnly,true);});
+test('storefront previews retain the paused restaurant tariff and checkout still rejects it', async () => {
+ const f=setup();
+ agreement(f);
+ Object.assign(f.branch,{onboardingSchemaVersion:2,onboardingComplete:true,acceptingOrders:false});
+ assert.equal((await f.preview({},true)).roadDistanceMeters,2100);
+ const preview=await f.preview();
+ assert.equal(preview.customerDeliveryFee.minorAmount,1500000);
+ assert.deepEqual(preview.arrivalMinutes,{minimum:25,maximum:30});
+ assert.equal(preview.informationalOnly,true);
+ await assert.rejects(f.context.calculate({branchId:'b1',addressId:'a1'}),/BRANCH_UNAVAILABLE/);
+ for (const patch of [{onboardingComplete:false},{platformSuspended:true},{ordersBlocked:true},{isActive:false},{isDeleted:true}]) {
+  const blocked=setup();
+  Object.assign(blocked.branch,{onboardingSchemaVersion:2,onboardingComplete:true,acceptingOrders:false},patch);
+  await assert.rejects(blocked.preview({},true),/BRANCH_UNAVAILABLE/);
+  await assert.rejects(blocked.preview(),/BRANCH_UNAVAILABLE/);
+ }
+ assert.equal(f.transactions.length,0);
+});
 test('catalog checks actual road distance and duration even inside the same region',async()=>{
  const f=setup(), coverage=f.policy.values.deliveryRules[0].coverage;
  assert.equal((await f.preview({},true)).roadDistanceMeters,2100);

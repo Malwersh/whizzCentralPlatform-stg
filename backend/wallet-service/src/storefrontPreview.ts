@@ -22,7 +22,7 @@ export function createStagingStorefrontPreview(options:{db:Pick<DynamoDBDocument
   const c=await options.authenticateCustomer();
   if(!quoteEntityIdValid(c?.userId)||!quoteEntityIdValid(c.subjectId)||c.userId==='guest'||c.condition?.ConditionCheck?.TableName!=='WizzUser_users_staging'||c.condition.ConditionCheck.Key?.userId!==c.userId)throw Error('CUSTOMER_UNAVAILABLE');
   await options.beforeCalculate(c,{branchId:r.branchId,addressId:r.addressId});
-  const context=createStagingDeliveryPricingContext({db,authenticateCustomer:options.authenticateCustomer,router:options.createRouter(db),now});
+  const context=createStagingDeliveryPricingContext({db,authenticateCustomer:options.authenticateCustomer,router:options.createRouter(db),now,storefrontPreview:true});
   const [priced,goods]=await Promise.all([context.calculate({branchId:r.branchId,addressId:r.addressId}),r.items.length?createStagingOrderGoodsPricing({db}).price({branchId:r.branchId,items:r.items}):Promise.resolve(null)]);
   const goodsGross=goods?.goodsGross??moneyFromMinor(0);
   const selectedRule=priced.pricingRequest.rules.find((rule:Row)=>rule.id===priced.calculation.rule.id&&rule.version===priced.calculation.rule.version);

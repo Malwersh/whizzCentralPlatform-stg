@@ -42,6 +42,7 @@ def build():
                 allow('dynamodb:Query', table('PushDeviceTokens/index/SubjectIdIndex')),
                 dynamodb('PushDeviceTokens', 'GetItem'),
                 dynamodb('Merchants', 'GetItem'),
+                allow(['dynamodb:PutItem', 'dynamodb:GetItem'], table('MerchantInbox')),
                 dynamodb('AccountDeletion', 'GetItem',
                          ('ACCOUNT_LIFECYCLE#MERCHANT#*', 'BUSINESS_LIFECYCLE#MERCHANT#*')),
                 dynamodb('MerchantPlatform', 'GetItem', ('MERCHANT_FINANCIAL_PUSH#*', 'MERCHANT_PAYOUT#*')),
@@ -56,6 +57,7 @@ def build():
         'Role': attr('Role', 'Arn'), 'DeadLetterConfig': {'TargetArn': attr('FailedEvents', 'Arn')},
         'Code': {'S3Bucket': BUCKET, 'S3Key': ref('ArtifactKey'), 'S3ObjectVersion': ref('ArtifactVersion')},
         'Environment': {'Variables': {
+            'MERCHANT_INBOX_TABLE': 'wizz-production-MerchantInbox',
             'STAGE': 'production', 'PAYOUT_NOTICE_STREAM_ARN': ref('OutboxStreamArn'),
             'FIREBASE_ADMIN_SA_SECRET_ID': ref('FirebaseProductionSecretArn'),
             'FIREBASE_PRODUCTION_PROJECT_ID': 'wizz-business-app',

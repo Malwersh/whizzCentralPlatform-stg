@@ -80,3 +80,18 @@
 .merchant-agreement-choice input { width: 1rem; height: 1rem; margin: 0; }
 .merchant-agreement-card button, .merchant-agreement-editor button { margin-block: .35rem; }
 @media(max-width: 550px) { .merchant-agreement-editor { grid-template-columns: minmax(0, 1fr); } }
+
+.merchant-menu-categories {
+  margin-block: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border, #dce4ef);
+  border-radius: 0.75rem;
+}
+.merchant-menu-categories summary { cursor: pointer; font-weight: 700; }
+.merchant-menu-categories form:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.merchant-menu-categories input { max-inline-size: 100%; }

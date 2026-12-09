@@ -8,6 +8,14 @@ test('navigation is optional for older drafts; bounded typed selectors reject ma
  assert.equal(nav.validate(null),null);assert.equal(nav.validate(strip()).items[1].value,'pizza');
  for(const config of [strip({items:[]}),strip({items:Array(21).fill(all())}),strip({items:[item()]}),strip({items:[all(),item({id:'all'})]}),strip({items:[all(),item({label:'<script>'})]}),strip({items:[all(),item({kind:'sql'})]}),strip({items:[all(),item({kind:'activity',value:'unknown'})]}),strip({items:[all(),item({imageKey:'private/users/a.png'})]}),strip({items:[all(),item({startAt:'2028-01-01',endAt:'2027-01-01'})]})])assert.throws(()=>nav.validate(config));
 });
+test('twenty topics fit alongside existing activity shortcuts',()=>{
+ const activities=Array.from({length:5},(_,i)=>item({id:'activity-'+i,kind:'activity',value:'restaurant'}));
+ const topics=Array.from({length:20},(_,i)=>item({id:'topic-'+i,value:'cuisine-'+i}));
+ const navItems=[all(),...activities,...topics];
+ const result=nav.project(nav.validate(strip({items:navItems})));
+ assert.deepEqual(result.items.filter(row=>row.kind==='cuisine').map(row=>row.id),topics.map(row=>row.id));
+ assert.throws(()=>nav.validate(strip({items:[...navItems,item({id:'extra-topic'})]})),/Invalid navigation strip/);
+});
 test('All remains first and available, while strip itself can be disabled',()=>{
  assert.throws(()=>nav.validate(strip({items:[all(),item({id:'second',kind:'all',value:null})]})));
  assert.throws(()=>nav.validate(strip({items:[all(),item()].reverse()})));

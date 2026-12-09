@@ -15,6 +15,11 @@ for (const [file, method] of [
     const merchant = {app: 'merchant', token: 'test-device'};
     let policyReads = 0;
     const mocks = {
+      'node:crypto': require('node:crypto'),
+      '../utils/merchant-order-notice-copy': require('../src/utils/merchant-order-notice-copy'),
+      '../../wallet-service/notification-worker/merchant-inbox': {
+        async recordNotice() { assert.fail('Inbox storage is disabled in this sound test'); },
+      },
       '@aws-sdk/client-dynamodb': {DynamoDBClient: class {}},
       '@aws-sdk/lib-dynamodb': {
         DynamoDBDocumentClient: {from: () => ({send: async () => ({Items: [merchant]})})},

@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="/customer-home.css">
   <script src="/config.js"></script>
   <script src="/assets/js/auth-utils.js"></script>
+  <link rel="stylesheet" href="/home-topic-editor.css">
+  <script defer src="/home-topic-editor.js"></script>
   <script defer src="/customer-home.js"></script>
   <script defer src="/customer-home-slides.js"></script>
 </head>
@@ -56,6 +58,10 @@
             <summary id="classifications-heading">تصنيفات المطاعم والفروع</summary>
             <div id="home-classifications" class="home-panel-body"></div>
           </details>
+          <details>
+            <summary>ربط يدوي للفرع</summary>
+            <div id="home-manual-classification" class="home-panel-body"></div>
+          </details>
         </section>
         <section aria-labelledby="promotion-header-heading">
           <details>
@@ -71,8 +77,14 @@
         </section>
         <section aria-labelledby="navigation-heading">
           <details>
-            <summary id="navigation-heading">اختصارات الأنشطة والتصنيفات</summary>
+            <summary id="navigation-heading">اختصارات الأنشطة</summary>
             <div id="navigation" class="home-panel-body"></div>
+          </details>
+        </section>
+        <section aria-labelledby="home-topics-heading">
+          <details>
+            <summary id="home-topics-heading">الشريط الثالث · تصنيفات البحث</summary>
+            <div id="home-topics" class="home-panel-body"></div>
           </details>
         </section>
         <section aria-labelledby="filters-heading">

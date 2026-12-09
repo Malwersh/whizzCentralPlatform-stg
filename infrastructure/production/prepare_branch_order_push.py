@@ -86,6 +86,7 @@ def build():
             allow('dynamodb:Query',table('PushDeviceTokens/index/BusinessIdIndex')),
             allow('dynamodb:Query',table('PushDeviceTokens/index/SubjectIdIndex')),
             dynamodb('WalletNotifications','GetItem',EVENTS),
+            allow(['dynamodb:PutItem','dynamodb:GetItem'],table('MerchantInbox')),
             mark,remove,
             allow('secretsmanager:GetSecretValue',ref('FirebaseProductionSecretArn')),
             allow('sqs:SendMessage',attr('FailedEvents','Arn')),
@@ -95,6 +96,7 @@ def build():
         Code={'S3Bucket':BUCKET,'S3Key':ref('WorkerArtifactKey'),'S3ObjectVersion':ref('WorkerArtifactVersion')},
         Environment={'Variables':{
             'ENVIRONMENT':'production','STAGE':'production',
+            'MERCHANT_INBOX_TABLE':'wizz-production-MerchantInbox',
             'ORDERS_STREAM_ARN':ref('OrdersStreamArn'),'FIREBASE_ADMIN_SA_SECRET_ID':ref('FirebaseProductionSecretArn'),
             'FIREBASE_PRODUCTION_PROJECT_ID':'wizz-business-app',
             'FIREBASE_PRODUCTION_SERVICE_ACCOUNT_EMAIL':ref('FirebaseProductionServiceAccountEmail'),

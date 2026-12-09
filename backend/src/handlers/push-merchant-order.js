@@ -1,6 +1,9 @@
+const { createHash } = require('node:crypto');
+const { merchantOrderNotice } = require('../utils/merchant-order-notice-copy');
 const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
-const { DynamoDBDocumentClient, QueryCommand } = require('@aws-sdk/lib-dynamodb');
+const { DynamoDBDocumentClient, GetCommand, QueryCommand } = require('@aws-sdk/lib-dynamodb');
 
+const { recordNotice } = require('../../wallet-service/notification-worker/merchant-inbox');
 const { getMessaging } = require('../utils/firebase');
 const { ok, badRequest, unauthorized, serverError, corsHeaders } = require('../utils/http');
 
@@ -28,51 +31,6 @@ function toStringMap(obj) {
     out[String(k)] = typeof v === 'string' ? v : JSON.stringify(v);
   }
   return out;
-}
-
-function titleForAction(action) {
-  switch (String(action || '').toLowerCase()) {
-    case 'new_order':
-      return 'طلب جديد';
-    case 'cancelled_by_customer':
-    case 'canceled_by_user':
-      return 'تم إلغاء الطلب من العميل';
-    case 'cancelled_by_store':
-    case 'canceled_by_store':
-      return 'تم إلغاء الطلب';
-    case 'customer_cancellation_requested':
-      return 'طلب الزبون إلغاء الطلب';
-    case 'order_cancellation_confirmed':
-      return 'تم تأكيد إلغاء الطلب';
-    case 'order_cancellation_updated':
-      return 'تحديث مراجعة الإلغاء';
-    case 'order_status_update':
-      return 'تحديث على طلب';
-    default:
-      return 'إشعار للمطعم';
-  }
-}
-
-function bodyForAction({ action, orderNumber, businessName, customerName, totalAmount }) {
-  const parts = [];
-
-  const safeOrder = orderNumber ? `#${orderNumber}` : null;
-  if (safeOrder) parts.push(`طلب ${safeOrder}`);
-  if (businessName) parts.push(`من ${businessName}`);
-
-  const base = parts.length ? parts.join(' - ') : 'افتح التطبيق لعرض التفاصيل';
-
-  if (String(action || '').toLowerCase() === 'new_order') {
-    const extra = [];
-    if (customerName) extra.push(customerName);
-    if (totalAmount !== undefined && totalAmount !== null && String(totalAmount) !== '') {
-      extra.push(`${totalAmount} IQD`);
-    }
-    return extra.length ? `${base} - ${extra.join(' - ')}` : base;
-  }
-
-  if(action==='customer_cancellation_requested')return `${base} — طلب إلغاء قيد المراجعة. افتح الطلب لمراجعته.`;
-  return base;
 }
 
 exports.sendMerchantOrder = async (event) => {
@@ -105,8 +63,6 @@ exports.sendMerchantOrder = async (event) => {
 
     const orderNumber = body.orderNumber ? String(body.orderNumber).trim() : '';
     const businessName = body.businessName ? String(body.businessName).trim() : '';
-    const customerName = body.customerName ? String(body.customerName).trim() : '';
-    const totalAmount = body.totalAmount;
 
     if (!subjectId && !businessId) return badRequest('Missing subjectId or businessId');
     if (!action) return badRequest('Missing action');
@@ -127,6 +83,27 @@ exports.sendMerchantOrder = async (event) => {
       }));
       items=tokensResp.Items||[];
     }
+    const notification = merchantOrderNotice(action, body.status, orderNumber);
+    const collapseId = createHash('sha256').update(JSON.stringify([
+      orderId, action, body.eventId ?? body.cancellationRequestId ?? body.status ?? '',
+    ])).digest('hex');
+    if (businessId && subjectId && process.env.STAGE === 'staging' && process.env.MERCHANT_INBOX_TABLE) {
+      const read = async (TableName, Key, ProjectionExpression, ExpressionAttributeNames) =>
+        (await dynamodb.send(new GetCommand({TableName, Key, ConsistentRead:true,
+          ProjectionExpression, ExpressionAttributeNames}))).Item;
+      const [branch, accountLock, branchLock] = await Promise.all([
+        read('WhizzMerchants_Businesses', {businessId},
+          'ownerId,cognitoUserId,#s,deletionRequestId,isDeleted,deletedAt', {'#s':'status'}),
+        read('staging-AccountDeletion', {pk:'ACCOUNT_LIFECYCLE#MERCHANT#'+subjectId,sk:'META'}, 'pk'),
+        read('staging-AccountDeletion', {pk:'BUSINESS_LIFECYCLE#MERCHANT#'+businessId,sk:'META'}, 'pk'),
+      ]);
+      if (branch?.ownerId === subjectId && branch.cognitoUserId === subjectId && branch.status === 'approved' &&
+          !branch.isDeleted && !branch.deletedAt && !branch.deletionRequestId && !accountLock && !branchLock) {
+        await recordNotice(dynamodb, {branch:businessId, owner:subjectId, eventId:'order:'+collapseId,
+          type:'merchant_order', ...notification, data:{action,orderId,orderNumber,
+            cancellationRequestId:body.cancellationRequestId}});
+      }
+    }
     const merchantItems=[];
     for(const item of items.filter(it=>String(it?.app||'').toLowerCase()==='merchant')){
       try{if(await devicePolicy.allowed(dynamodb,item))merchantItems.push(item);}catch(_){/* A device whose live authorization cannot be read receives nothing. */}
@@ -146,9 +123,6 @@ exports.sendMerchantOrder = async (event) => {
       });
     }
 
-    const title = titleForAction(action);
-    const bodyText = bodyForAction({ action, orderNumber: orderNumber || orderId, businessName, customerName, totalAmount });
-
     const data = toStringMap({
       type: 'merchant_order',
       action,
@@ -163,14 +137,9 @@ exports.sendMerchantOrder = async (event) => {
 
     const messaging = await getMessaging();
 
-    const collapseId = `merchant-order:${orderId}`;
-
     const multicastMessage = {
       tokens,
-      notification: {
-        title,
-        body: bodyText,
-      },
+      notification,
       data,
       android: {
         collapseKey: collapseId,

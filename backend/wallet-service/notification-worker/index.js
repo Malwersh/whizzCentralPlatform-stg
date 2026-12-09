@@ -6,6 +6,32 @@ const {unmarshall}=require('@aws-sdk/util-dynamodb');
 const admin=require('firebase-admin');
 const db=DynamoDBDocumentClient.from(new DynamoDBClient({}));
 let messagingPromise;
+const {recordNotice} = require('./merchant-inbox');
+const {merchantBranchNoticeAllowed} = require('./merchant-financial-device');
+
+function merchantFinancialCopy(type, status) {
+  if (type === 'merchant_payout_updated' && status === 'AWAITING_RECEIPT') return {
+    title: 'طلب صرف بانتظار تأكيد الاستلام',
+    body: 'راجع سند الصرف وأكّد الاستلام بعد استلام المبلغ فعليًا.',
+  };
+  if (type === 'merchant_payout_updated' && status === 'PAID') return {
+    title: 'اكتمل صرف مستحقات الفرع',
+    body: 'يمكنك مراجعة تفاصيل الصرف في مستحقات الفرع.',
+  };
+  if (type === 'merchant_payout_updated') return {
+    title: 'تحديث على مستحقات الفرع',
+    body: 'راجع حالة طلب الصرف بعد التحقق المالي.',
+  };
+  if (type === 'wallet_transfer_completed') return {
+    title: 'اكتمل تحويل المحفظة',
+    body: 'راجع حركة التحويل بعد التحقق المالي.',
+  };
+  return {
+    title: 'تحديث على حساب المتجر',
+    body: 'راجع تفاصيل الحركة بعد التحقق المالي.',
+  };
+}
+
 async function getMessaging(){
  if(!messagingPromise) messagingPromise=(async()=>{
   const secret=await new SecretsManagerClient({}).send(new GetSecretValueCommand({SecretId:process.env.FIREBASE_ADMIN_SA_SECRET_ID}));
@@ -111,6 +137,13 @@ function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTable
   let retry=false,hadToken=false,suppressed=false;
   try{
    if(!await noticeAllowed(item))suppressed=true;
+   if (!suppressed && process.env.MERCHANT_INBOX_TABLE && item.recipientApp === 'merchant' &&
+       item.type === 'merchant_payout_updated' && merchantPayoutEvent.test(item.eventId) &&
+       await merchantBranchNoticeAllowed(client, item, item.branchId, merchantPayoutTables)) {
+     await recordNotice(client, {branch: item.branchId, owner: item.driverId, recipient: item.driverId,
+       eventId: item.eventId, type: item.type, ...merchantFinancialCopy(item.type, item.payoutStatus),
+       data: {payoutId: item.payoutId}});
+   }
    let cursor;
    do{
     if(suppressed)break;
@@ -128,7 +161,7 @@ function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTable
       if(['merchant_payout_updated','merchant_exception_financial_updated'].includes(item.type)&&!financialDevicePolicy)continue;
       if(financialDevicePolicy&&!await require('./merchant-financial-device').merchantFinancialDeviceAllowed(client,item,record,clock(),merchantPayoutTables??returnNoticeTables))continue;
       const sender=await messaging();
-      await sender.send({token:record.token,notification:item.recipientApp==='merchant'?{title:'تحديث على حساب المتجر',body:'افتح التطبيق للاطلاع على التفاصيل بعد التحقق.'}:supportReplyTables?(item.type==='support_reply'?{title:'رد جديد من الدعم',body:'وصل رد على محادثتك. افتح التطبيق للاطلاع عليه.'}:{title:'تحديث على شكوى طلبك',body:'افتح تفاصيل الشكوى للاطلاع على التحديث.'}):{title:item.title,body:item.body},data:item.recipientApp==='merchant'?{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.type==='merchant_payout_updated'?{branchId:item.branchId,payoutId:item.payoutId}:{}),action:'open_wallet'}:item.type==='dispatch_offer_closed'?{type:'offer_taken',action:'remove_offer',eventId:item.eventId,driverId:item.driverId,offerId:item.offerId,orderId:item.orderId,cycleId:item.cycleId}:{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.orderId?{orderId:item.orderId}:{}),...(item.sessionId?{sessionId:item.sessionId}:{}),topupId:item.topupId || '',amount:['wallet_cod_lifecycle','driver_return_task_updated','driver_exception_financial_updated'].includes(item.type)?'':String(item.amount || 0),reviewStatus:item.reviewStatus || '',action:item.type==='driver_return_task_updated'?'open_notifications':item.type==='order_complaint_updated'?'open_complaint':item.type==='support_reply'?'open_support':item.type==='driver_review_changed'?'refresh_profile':'open_wallet'},android:{priority:'high',notification:{tag:item.eventId}},apns:{headers:{'apns-priority':'10','apns-push-type':'alert','apns-collapse-id':digest(item.eventId).slice(0,48)},payload:{aps:{sound:'default','content-available':1}}}});
+      await sender.send({token:record.token,notification:item.recipientApp==='merchant'?merchantFinancialCopy(item.type, item.payoutStatus):supportReplyTables?(item.type==='support_reply'?{title:'رد جديد من الدعم',body:'وصل رد على محادثتك. افتح التطبيق للاطلاع عليه.'}:{title:'تحديث على شكوى طلبك',body:'افتح تفاصيل الشكوى للاطلاع على التحديث.'}):{title:item.title,body:item.body},data:item.recipientApp==='merchant'?{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.type==='merchant_payout_updated'?{branchId:item.branchId,payoutId:item.payoutId}:{}),action:'open_wallet'}:item.type==='dispatch_offer_closed'?{type:'offer_taken',action:'remove_offer',eventId:item.eventId,driverId:item.driverId,offerId:item.offerId,orderId:item.orderId,cycleId:item.cycleId}:{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.orderId?{orderId:item.orderId}:{}),...(item.sessionId?{sessionId:item.sessionId}:{}),topupId:item.topupId || '',amount:['wallet_cod_lifecycle','driver_return_task_updated','driver_exception_financial_updated'].includes(item.type)?'':String(item.amount || 0),reviewStatus:item.reviewStatus || '',action:item.type==='driver_return_task_updated'?'open_notifications':item.type==='order_complaint_updated'?'open_complaint':item.type==='support_reply'?'open_support':item.type==='driver_review_changed'?'refresh_profile':'open_wallet'},android:{priority:'high',notification:{tag:item.eventId}},apns:{headers:{'apns-priority':'10','apns-push-type':'alert','apns-collapse-id':digest(item.eventId).slice(0,48)},payload:{aps:{sound:'default','content-available':1}}}});
       await client.send(new UpdateCommand({TableName:table,Key:{eventId},UpdateExpression:'ADD deliveredTokenHashes :hash',ConditionExpression:'leaseOwner = :owner',ExpressionAttributeValues:{':hash':new Set([hash]),':owner':owner}}));
       delivered.add(hash);
      }catch(error){

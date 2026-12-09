@@ -50,6 +50,7 @@ async function serviceCore(ctx,principal,method,input){
  if(!input||typeof input!=='object'||Array.isArray(input)||Buffer.byteLength(JSON.stringify(input))>65536)fail('INVALID_COMMERCIAL_REQUEST');
  if(!['OWNER','STAFF'].includes(principal?.kind))fail('UNAUTHORIZED',401);
  const owner=principal.kind==='OWNER',actor=principal.actor;
+ const ownerAgreementOnly=owner&&ctx.ownerAgreementOnly===true;
  if(!owner&&(!allowed(actor,'commercial.read')||actor.scope?.allRegions!==true))fail('PERMISSION_REQUIRED',403);
  const viewAllowed=ctx.goodsFundingEnabled===true&&(owner?input.view==='pending-sharing':['funding','funding-options'].includes(input.view));
  const actionAllowed=ctx.goodsFundingEnabled===true&&fundingActions.has(input.action);
@@ -62,6 +63,7 @@ async function serviceCore(ctx,principal,method,input){
  if(!b||b.deletionRequestId!=null||b.deletedAt!=null||b.isDeleted===true||b.ownerId!==b.cognitoUserId)fail('BUSINESS_UNAVAILABLE',404);
  if(owner&&ctx.agreementsOnly&&principal.sub!==b.ownerId&&
   !(ctx.goodsFundingEnabled===true&&(method==='GET'||input.action==='ACCEPT_FUNDING')))fail('BUSINESS_UNAVAILABLE',404);
+ if(ownerAgreementOnly&&principal.sub!==b.ownerId)fail('BUSINESS_UNAVAILABLE',404);
  const party=owner?await require('./commercial-party').resolve(ctx.db,b,principal.sub,ctx.commercialTables):null;
  if(party?.role==='MANAGER'&&method==='POST'&&!['ACCEPT_FUNDING','ACCEPT_DELIVERY'].includes(input.action))fail('PERMISSION_REQUIRED',403);
  try{id(b.organizationId);}catch{fail('ORGANIZATION_UNAVAILABLE',409);}const org=await get(P,{pk:'PERSON#'+b.ownerId,sk:'ORGANIZATION#'+b.organizationId});
@@ -96,10 +98,14 @@ async function serviceCore(ctx,principal,method,input){
  if(method==='GET'){
   exact(input,pendingOnly||fundingOnly?['businessId','view']:['businessId']);const rows=[];const pk='BRANCH#'+b.businessId;let cursor,pages=0;
   const prefix=fundingOnly||pendingOnly&&ctx.agreementsOnly?'COMMERCIAL#FUNDING#':
-   ctx.agreementsOnly&&!owner?'COMMERCIAL#AGREEMENT#':'COMMERCIAL#';
+   (ctx.agreementsOnly&&!owner||ownerAgreementOnly)?'COMMERCIAL#AGREEMENT#':'COMMERCIAL#';
   do{const p=await ctx.db.send(new QueryCommand({TableName:P,KeyConditionExpression:'pk=:pk AND begins_with(sk,:p)',ExpressionAttributeValues:{':pk':pk,':p':prefix},ConsistentRead:true,Limit:25,...(cursor?{ExclusiveStartKey:cursor}:{})}));rows.push(...p.Items||[]);cursor=p.LastEvaluatedKey;if(++pages>4||rows.length>100||cursor&&rows.length>=100)fail('COMMERCIAL_LIST_TOO_LARGE',409);}while(cursor);
   const items=[];
-  for(const index of rows){if(ctx.agreementsOnly&&index.kind!=='AGREEMENT'&&!(ctx.goodsFundingEnabled===true&&(owner||fundingOnly)&&index.kind==='FUNDING'))continue;if(fundingOnly&&index.kind!=='FUNDING')continue;if(pendingOnly&&!['FUNDING','DELIVERY'].includes(index.kind))continue;if(index.kind==='DELIVERY'&&ctx.deliveryFundingEnabled!==true)continue;if(index.ownerId!==b.ownerId||party?.role==='MANAGER'&&!['FUNDING','DELIVERY'].includes(index.kind))continue;const table=index.kind==='AGREEMENT'?P:S,pk=index.recordPk,d=await get(table,{pk,sk:'DRAFT'});if(!d||d.ownerId!==b.ownerId||!d.businessIds.includes(b.businessId))continue;if(party?.role==='MANAGER'&&d.businessIds.length!==1)continue;
+  for(const index of rows){
+   if(ownerAgreementOnly&&index.kind!=='AGREEMENT')continue;
+   if(ctx.agreementsOnly&&index.kind!=='AGREEMENT'&&!(ctx.goodsFundingEnabled===true&&(owner||fundingOnly)&&index.kind==='FUNDING'))continue;if(fundingOnly&&index.kind!=='FUNDING')continue;if(pendingOnly&&!['FUNDING','DELIVERY'].includes(index.kind))continue;if(index.kind==='DELIVERY'&&ctx.deliveryFundingEnabled!==true)continue;if(index.ownerId!==b.ownerId||party?.role==='MANAGER'&&!['FUNDING','DELIVERY'].includes(index.kind))continue;const table=index.kind==='AGREEMENT'?P:S,pk=index.recordPk,d=await get(table,{pk,sk:'DRAFT'});if(!d||d.ownerId!==b.ownerId||!d.businessIds.includes(b.businessId))continue;
+   if(ownerAgreementOnly&&d.kind!=='AGREEMENT')continue;
+   if(party?.role==='MANAGER'&&d.businessIds.length!==1)continue;
 
    const consent=await get(table,{pk,sk:'CONSENT#'+d.version});const current=await get(table,{pk,sk:'CURRENT'});
    if(pendingOnly&&(!['FUNDING','DELIVERY'].includes(d.kind)||d.publishedVersion||consent?.hash===d.hash||Date.parse(d.values.effectiveTo)<=(ctx.now?Date.parse(ctx.now()):Date.now())))continue;

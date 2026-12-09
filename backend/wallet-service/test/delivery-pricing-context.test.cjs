@@ -9,7 +9,7 @@ const rule=(scope={type:'GLOBAL',id:'GLOBAL'},base='1000')=>({id:'r-'+scope.type
  effectiveFrom:'2026-10-01T00:00:00.000Z',effectiveTo:null,rounding:'HALF_AWAY_FROM_ZERO',vehicleType:null,
  base:m(base),perKm:m('1000'),tiers:[],longDistance:{afterMeters:5000,flat:m('0'),perKm:m('0')},peaks:[],
  minimum:m('0'),maximum:m('10000'),coverage:{enabled:true,maxRoadMeters:10000,maxDurationSeconds:3600,supportedZoneIds:['zone']},fallbackPolicyId:null});
-function fixture(){
+function fixture(options = {}){
  const levels=['country','governorate','district','zone'];
  const regions=new Map(levels.map((regionId,level)=>[regionId,{regionId,level,parent_id:level?levels[level-1]:'ROOT',is_active:1,
   ...(level===3?{geometry:{type:'Polygon',coordinates:[[[44.4,31.9],[44.5,31.9],[44.5,32],[44.4,32],[44.4,31.9]]]}}:{})}]));
@@ -41,7 +41,7 @@ function fixture(){
  }};
  const router=createStagingDeliveryRouting({db,getAccessToken:async()=>'test',profile:'driving',ttlSeconds:120,timeoutMs:1000,now:()=>at,
   fetchImpl:async()=>{state.providerCalls++;state.afterProvider();return new Response(JSON.stringify({code:'Ok',routes:[{distance:2100,duration:300}]}));}});
- state.service=createStagingDeliveryPricingContext({db,router,authenticateCustomer:async()=>{state.authCalls++;return state.authenticate();},now:()=>at});
+ state.service=createStagingDeliveryPricingContext({db,router,authenticateCustomer:async()=>{state.authCalls++;return state.authenticate();},now:()=>at,...options});
  state.calculate=()=>state.service.calculate({branchId:'b1',addressId:'a1'});
  return state;
 }
@@ -73,6 +73,20 @@ test('branch eligibility mirrors conservative create-order guard and checks owne
   const f=fixture();Object.assign(f.branch,patch);await reject(f.calculate(),'BRANCH_UNAVAILABLE');assert.equal(f.providerCalls,0);
  }
  const f=fixture();f.deleted=true;await reject(f.calculate(),'BRANCH_UNAVAILABLE');assert.equal(f.providerCalls,0);
+});
+test('catalog coverage keeps a paused branch visible and rejects deleted branches',async()=>{
+ const options={catalogPreview:true,pointPreview:{point,regionId:'zone'}};
+ const paused=fixture(options);
+ paused.branch.acceptingOrders=false;
+ const preview=await paused.service.calculate({branchId:'b1',addressId:'POINT_PREVIEW'});
+ assert.equal(preview.binding.route.distanceMeters,2100);
+ assert.equal(paused.authCalls,0);
+ for(const patch of [{isDeleted:true},{deletedAt:'2026-10-14T12:00:00.000Z'},{ordersBlocked:true}]){
+  const blocked=fixture(options);
+  Object.assign(blocked.branch,{acceptingOrders:false,...patch});
+  await reject(blocked.service.calculate({branchId:'b1',addressId:'POINT_PREVIEW'}),'BRANCH_UNAVAILABLE');
+  assert.equal(blocked.providerCalls,0);
+ }
 });
 test('conflicting or nonnumeric coordinates never silently choose a different source',async()=>{
  const f=fixture();f.branch.address.longitude=45;await reject(f.calculate(),'BRANCH_UNAVAILABLE');assert.equal(f.providerCalls,0);

@@ -320,12 +320,16 @@ let classifications;
 let classificationBranch = '';
 function renderClassifications() {
   const panel = byId('home-classifications');
+  const manual = byId('home-manual-classification');
   panel.replaceChildren();
+  manual.replaceChildren();
   if (!classifications) {
-    panel.append(button('تحميل التصنيفات', () => run(async () => {
+    const load = () => run(async () => {
       classifications = await request('/classifications');
       renderClassifications();
-    })));
+    });
+    panel.append(button('تحميل التصنيفات', load));
+    manual.append(button('تحميل خيارات الربط اليدوي', load));
     return;
   }
   const catalog = classifications;
@@ -347,15 +351,15 @@ function renderClassifications() {
       renderClassifications();
     }));
   }
-  panel.append(select('الفرع', classificationBranch, { '': 'اختر فرعًا', ...matchesLabel(options.merchants) }, value => {
+  manual.append(element('p', 'أضف تصنيفًا للفرع عند الحاجة. تصنيفات المنيو المنشور تُحتسب تلقائيًا.'), select('الفرع', classificationBranch, { '': 'اختر فرعًا', ...matchesLabel(options.merchants) }, value => {
     classificationBranch = value;
     renderClassifications();
   }, false, () => {}));
   if (classificationBranch) {
     const branch = classificationBranch;
     const profile = catalog.profiles[branch] ?? { cuisineIds: [], brandId: null };
-    if (edit) panel.append(
-      picker('أنواع المطابخ للفرع', catalog.cuisines, profile.cuisineIds, ids => {
+    if (edit) manual.append(
+      picker('تصنيفات الفرع اليدوية', catalog.cuisines, profile.cuisineIds, ids => {
         profile.cuisineIds = ids;
         catalog.profiles[branch] = profile;
       }, 12, () => {}),
@@ -365,19 +369,26 @@ function renderClassifications() {
       }, false, () => {}),
     );
   }
-  if (edit) panel.append(button('حفظ التصنيفات', () => run(async () => {
+  const save = () => run(async () => {
     const { version, cuisines, brands, profiles } = catalog;
     await request('/classifications', { baseVersion: version, cuisines, brands, profiles });
     classifications = await request('/classifications');
     options = { ...options, cuisines: classifications.cuisines, brands: classifications.brands };
     render();
-  }, 'حُفظت التصنيفات.')));
+  }, 'حُفظت التصنيفات.');
+  if (edit) {
+    panel.append(button('حفظ التصنيفات', save));
+    if (classificationBranch) manual.append(button('حفظ الربط اليدوي', save));
+  }
 }
 
 function renderPromotionHeader() {
   const row = draft.promotionHeader;
   const sources = { both: 'عروض ويز والمطاعم', platform: 'عروض ويز', merchant: 'خصومات المطاعم' };
   byId('promotion-header').replaceChildren(
+    element('p', state.published?.promotionHeader?.enabled === true
+      ? 'الشريط مفعّل في النسخة المنشورة حسب الجدولة وأهلية العروض.'
+      : 'الشريط متوقف في النسخة المنشورة. فعّله واحفظ المسودة ثم انشر الشريط.'),
     check('إظهار الشريط عند توفر عروض مؤهلة', row.enabled, value => { row.enabled = value; }),
     grid(
       select('مصدر العروض', row.source, sources, value => {
@@ -456,6 +467,8 @@ function navigationImageField(row) {
 }
 function renderNavigation() {
   const target = byId('navigation');
+  const topics = byId('home-topics');
+  topics.replaceChildren();
   const settings = draft.navigation;
   if (!settings) {
     target.replaceChildren(element('p', 'يعرض التطبيق اختصاراته الافتراضية.'), button('تخصيص الاختصارات', () => {
@@ -464,17 +477,22 @@ function renderNavigation() {
       changed();
       renderNavigation();
     }));
+    topics.append(button('تهيئة الشريط الثالث', () => { target.querySelector('button').click(); }));
     return;
   }
   const list = element('div', undefined, 'home-rows');
+  const isTopic = row => ['cuisine', 'brand'].includes(row.kind);
+  settings.items = [...settings.items.filter(row => !isTopic(row)), ...settings.items.filter(isTopic)];
   settings.items.forEach((row, i) => {
+    if (isTopic(row)) return;
     const { art, title, actions } = rowCard(row, i, settings.items, renderNavigation, 'الاختصار');
     if (i < 2) actions.firstChild.disabled = true;
+    if (isTopic(settings.items[i + 1] ?? {})) actions.children[1].disabled = true;
     if (row.kind === 'all') actions.replaceChildren();
     art.append(input('عنوان الاختصار', row.label, value => { row.label = value; title.textContent = value || 'الاختصار'; },
       { required: true, maxLength: 35 }));
     if (row.kind !== 'all') art.append(grid(
-      select('النوع', row.kind, navKinds, value => {
+      select('النوع', row.kind, { activity: navKinds.activity }, value => {
         row.kind = value;
         row.value = '';
         row.parentActivities = [];
@@ -494,7 +512,6 @@ function renderNavigation() {
     grid(
       check('إظهار الاختصارات', settings.enabled, value => { settings.enabled = value; }),
       check('إظهار الأنشطة', settings.activitiesEnabled, value => { settings.activitiesEnabled = value; }),
-      check('إظهار التصنيفات', settings.topicsEnabled, value => { settings.topicsEnabled = value; }),
     ),
     list,
     button('إضافة اختصار', () => {
@@ -502,9 +519,17 @@ function renderNavigation() {
         audience: 'all', regionIds: [], icon: 'restaurant', parentActivities: [] });
       changed();
       renderNavigation();
-    }, { disabled: settings.items.length >= 20 }),
+    }, { disabled: settings.items.filter(row => row.kind === 'activity').length >= 30 }),
     button('استخدام اختصارات التطبيق', () => { draft.navigation = null; changed(); renderNavigation(); }),
   );
+  topics.append(check('إظهار الشريط الثالث', settings.topicsEnabled, value => {
+    settings.topicsEnabled = value;
+    if (value) settings.enabled = true;
+  }));
+  window.renderHomeTopicEditor(topics, settings, options.cuisines, changed, {
+    upload: image => request('/slides', { action: 'uploadNavigation', contentType: 'image/jpeg', image }, 35000),
+    setUploading: active => { busy = active; setControls(); },
+  });
 }
 function renderFilters() {
   const target = byId('filters');
