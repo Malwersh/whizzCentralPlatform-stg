@@ -88,17 +88,23 @@ async function codNoticeAllowed(client,item,at,supportReplyTables){
  return true;
 }
 
-function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTables,supportReplyTables,returnNoticeTables,canRetry=()=>true}={}){
- if([merchantPayoutTables,supportReplyTables,returnNoticeTables].filter(Boolean).length>1)throw Error('AMBIGUOUS_NOTICE_SCOPE');
- const binding=merchantPayoutTables??supportReplyTables??returnNoticeTables;
+function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTables,supportReplyTables,returnNoticeTables,driverReviewTables,canRetry=()=>true}={}){
+ if([merchantPayoutTables,supportReplyTables,returnNoticeTables,driverReviewTables].filter(Boolean).length>1)throw Error('AMBIGUOUS_NOTICE_SCOPE');
+ const binding=merchantPayoutTables??supportReplyTables??returnNoticeTables??driverReviewTables;
  const table=binding?.outbox??process.env.WALLET_NOTIFICATIONS_TABLE;
  const pushTokens=binding?.pushTokens??process.env.PUSH_TOKENS_TABLE;
  const scopedNotice=merchantPayoutTables
   ? {prefix:merchantPayoutPrefix,event:merchantPayoutEvent,type:'merchant_payout_updated',app:'merchant'}
   : supportReplyTables
    ? {prefix:supportReplyPrefix,event:supportReplyEvent,type:'support_reply',app:'user'}
-   : returnNoticeTables?{event:returnNoticeEvent}:null;
- const scope=merchantPayoutTables?{
+   : returnNoticeTables?{event:returnNoticeEvent}:driverReviewTables
+     ? {prefix:'DRIVER_REVIEW#',event:/^DRIVER_REVIEW#[A-Za-z0-9:#_-]{1,240}$/}
+     : null;
+ const scope=driverReviewTables?{
+  expression:' AND (#type = :account OR #type = :documents) AND recipientApp = :driver',
+  names:{'#type':'type'},
+  values:{':account':'driver_review_changed',':documents':'driver_document_review_changed',':driver':'driver'},
+ }:merchantPayoutTables?{
   expression:' AND #type = :payout AND recipientApp = :merchant',
   names:{'#type':'type'},
   values:{':payout':'merchant_payout_updated',':merchant':'merchant'},
@@ -113,6 +119,12 @@ function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTable
   values:{':noticeType':scopedNotice.type,':complaintType':'order_complaint_updated',':noticeApp':scopedNotice.app},
  }:{expression:'',values:{}};
  async function noticeAllowed(item) {
+  if(driverReviewTables){
+   const key={pk:'ACCOUNT_LIFECYCLE#DRIVER#'+item.driverId,sk:'META'};
+   const {Item}=await client.send(new GetCommand({TableName:driverReviewTables.lifecycle,
+    Key:key,ConsistentRead:true,ProjectionExpression:'pk'}));
+   return !Item;
+  }
   return returnNoticeTables?returnNoticeAllowed(client,item,returnNoticeTables):
    await codNoticeAllowed(client,item,clock(),supportReplyTables)&&(!supportReplyTables||await supportReplyAllowed(client,item,supportReplyTables));
  }
@@ -150,6 +162,8 @@ function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTable
     const result=await client.send(new QueryCommand({TableName:pushTokens,IndexName:'SubjectIdIndex',KeyConditionExpression:'subjectId = :driver',ExpressionAttributeValues:{':driver':item.driverId},ExclusiveStartKey:cursor}));
     for(const record of result.Items || []){
      if(record.app!==(item.recipientApp || 'driver') || !record.token)continue;
+     if(driverReviewTables&&(record.env!=='production'||record.subjectId!==item.driverId||
+       (record.ttl!=null&&record.ttl<=Math.floor(clock()/1000))))continue;
      if(returnNoticeTables&&!await returnNoticeDeviceAllowed(client,item,record,returnNoticeTables,clock()))continue;
      if(supportReplyTables&&!await supportReplyDeviceAllowed(client,item,record,supportReplyTables,clock()))continue;
      hadToken=true;
@@ -157,11 +171,17 @@ function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTable
      if(delivered.has(hash))continue;
      try{
       if(!await noticeAllowed(item)){suppressed=true;break;}
+      if(driverReviewTables){
+       const {Item:current}=await client.send(new GetCommand({TableName:pushTokens,
+        Key:{token:record.token},ConsistentRead:true}));
+       if(current?.subjectId!==item.driverId||current.app!=='driver'||current.env!=='production'||
+         (current.ttl!=null&&current.ttl<=Math.floor(clock()/1000)))continue;
+      }
       const financialDevicePolicy=merchantPayoutTables||returnNoticeTables||process.env.MERCHANT_FINANCIAL_DEVICE_POLICY_ENABLED==='true';
       if(['merchant_payout_updated','merchant_exception_financial_updated'].includes(item.type)&&!financialDevicePolicy)continue;
       if(financialDevicePolicy&&!await require('./merchant-financial-device').merchantFinancialDeviceAllowed(client,item,record,clock(),merchantPayoutTables??returnNoticeTables))continue;
       const sender=await messaging();
-      await sender.send({token:record.token,notification:item.recipientApp==='merchant'?merchantFinancialCopy(item.type, item.payoutStatus):supportReplyTables?(item.type==='support_reply'?{title:'رد جديد من الدعم',body:'وصل رد على محادثتك. افتح التطبيق للاطلاع عليه.'}:{title:'تحديث على شكوى طلبك',body:'افتح تفاصيل الشكوى للاطلاع على التحديث.'}):{title:item.title,body:item.body},data:item.recipientApp==='merchant'?{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.type==='merchant_payout_updated'?{branchId:item.branchId,payoutId:item.payoutId}:{}),action:'open_wallet'}:item.type==='dispatch_offer_closed'?{type:'offer_taken',action:'remove_offer',eventId:item.eventId,driverId:item.driverId,offerId:item.offerId,orderId:item.orderId,cycleId:item.cycleId}:{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.orderId?{orderId:item.orderId}:{}),...(item.sessionId?{sessionId:item.sessionId}:{}),topupId:item.topupId || '',amount:['wallet_cod_lifecycle','driver_return_task_updated','driver_exception_financial_updated'].includes(item.type)?'':String(item.amount || 0),reviewStatus:item.reviewStatus || '',action:item.type==='driver_return_task_updated'?'open_notifications':item.type==='order_complaint_updated'?'open_complaint':item.type==='support_reply'?'open_support':item.type==='driver_review_changed'?'refresh_profile':'open_wallet'},android:{priority:'high',notification:{tag:item.eventId}},apns:{headers:{'apns-priority':'10','apns-push-type':'alert','apns-collapse-id':digest(item.eventId).slice(0,48)},payload:{aps:{sound:'default','content-available':1}}}});
+      await sender.send({token:record.token,notification:item.recipientApp==='merchant'?merchantFinancialCopy(item.type, item.payoutStatus):supportReplyTables?(item.type==='support_reply'?{title:'رد جديد من الدعم',body:'وصل رد على محادثتك. افتح التطبيق للاطلاع عليه.'}:{title:'تحديث على شكوى طلبك',body:'افتح تفاصيل الشكوى للاطلاع على التحديث.'}):{title:item.title,body:item.body},data:item.recipientApp==='merchant'?{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.type==='merchant_payout_updated'?{branchId:item.branchId,payoutId:item.payoutId}:{}),action:'open_wallet'}:item.type==='dispatch_offer_closed'?{type:'offer_taken',action:'remove_offer',eventId:item.eventId,driverId:item.driverId,offerId:item.offerId,orderId:item.orderId,cycleId:item.cycleId}:{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.orderId?{orderId:item.orderId}:{}),...(item.sessionId?{sessionId:item.sessionId}:{}),topupId:item.topupId || '',amount:['wallet_cod_lifecycle','driver_return_task_updated','driver_exception_financial_updated'].includes(item.type)?'':String(item.amount || 0),reviewStatus:item.reviewStatus || '',action:item.type==='driver_return_task_updated'?'open_notifications':item.type==='order_complaint_updated'?'open_complaint':item.type==='support_reply'?'open_support':item.type==='driver_review_changed'?'refresh_profile':item.type==='driver_document_review_changed'?'open_driver_documents':'open_wallet'},android:{priority:'high',notification:{tag:item.eventId}},apns:{headers:{'apns-priority':'10','apns-push-type':'alert','apns-collapse-id':digest(item.eventId).slice(0,48)},payload:{aps:{sound:'default','content-available':1}}}});
       await client.send(new UpdateCommand({TableName:table,Key:{eventId},UpdateExpression:'ADD deliveredTokenHashes :hash',ConditionExpression:'leaseOwner = :owner',ExpressionAttributeValues:{':hash':new Set([hash]),':owner':owner}}));
       delivered.add(hash);
      }catch(error){

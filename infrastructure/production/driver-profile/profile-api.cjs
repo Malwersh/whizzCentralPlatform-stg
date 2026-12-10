@@ -38,7 +38,8 @@ function createApi({db,s3,GetCommand,ScanCommand,TransactWriteCommand,PutObjectC
  const read=sub=>db.send(new GetCommand({TableName:TABLE,Key:{driverId:sub},ConsistentRead:true}));
  async function profile(sub){const r=await read(sub);if(!r.Item||r.Item.driverId!==sub)fail('DRIVER_PROFILE_REQUIRED',409);if(r.Item.deletionRequestId||r.Item.isDeleted||r.Item.deletedAt)fail('ACCOUNT_CLOSING',409);return r.Item;}
  async function profileView(sub){
-  const {pendingProfilePhotoUrl,approvedProfilePhotoUrl,personalDocumentReview,nameChangeRequest,...data}=await profile(sub);
+  const current=await profile(sub);
+  const {pendingProfilePhotoUrl,approvedProfilePhotoUrl,personalDocumentReview,pendingPersonalDocuments,nameChangeRequest,...data}=current;
   const photoReview=personalDocumentReview?.profilePhoto;
   const canRequestNameChange=process.env.DRIVER_NAME_CHANGE_REQUESTS_ENABLED==='true' &&
    require('./driver_eligibility').isDriverApproved(data);
@@ -56,7 +57,7 @@ function createApi({db,s3,GetCommand,ScanCommand,TransactWriteCommand,PutObjectC
    }catch{console.warn('Approved driver photo is unavailable');}
   }
   const {profilePhoto:privateReview,...otherReviews}=personalDocumentReview||{};
-  return {...data,...(personalDocumentReview?{personalDocumentReview:otherReviews}:{}),
+  return {...data,vehicleEligibility:vehicles.eligibility(current,Date.now()),...(personalDocumentReview?{personalDocumentReview:otherReviews}:{}),
    hasApprovedProfilePhoto:!!approvedProfilePhotoUrl,photoReviewStatus,canRequestNameChange,
    ...(nameChangeRequest ? {nameChangeRequest:{id:nameChangeRequest.id,status:nameChangeRequest.status,
     proposedName:nameChangeRequest.proposedName,submittedAt:nameChangeRequest.submittedAt}} : {})};
@@ -161,8 +162,18 @@ function createApi({db,s3,GetCommand,ScanCommand,TransactWriteCommand,PutObjectC
     }}]}));
     return {success:true,requestId:id,status:request.status};
    }
-   if(!body.vehicleId){const guard=vehicles.fence(TABLE,{driverId:sub},p).ConditionCheck;
-    await db.send(new TransactWriteCommand({TransactItems:[fence(sub),{Update:{TableName:TABLE,Key:{driverId:sub},UpdateExpression:'SET #doc = :url, #time = :time',ConditionExpression:guard.ConditionExpression,ExpressionAttributeNames:{...guard.ExpressionAttributeNames,'#doc':input.field,'#time':'updatedAt'},ExpressionAttributeValues:{...guard.ExpressionAttributeValues,':url':url,':time':new Date().toISOString()}}}]}));}
+   if(!body.vehicleId){
+    const guard=vehicles.fence(TABLE,{driverId:sub},p).ConditionCheck;
+    const personalKind=({driving_license:'drivingLicense',national_id:'nationalId'})[body.documentType];
+    const now=new Date().toISOString();
+    const renewal=managed&&personalKind;
+    await db.send(new TransactWriteCommand({TransactItems:[fence(sub),{Update:{
+     ...guard,UpdateExpression:'SET #doc = :document, #time = :time',
+     ExpressionAttributeNames:{...guard.ExpressionAttributeNames,'#doc':renewal?'pendingPersonalDocuments':input.field,'#time':'updatedAt'},
+     ExpressionAttributeValues:{...guard.ExpressionAttributeValues,
+      ':document':renewal?{...p.pendingPersonalDocuments,[personalKind]:{url,submittedAt:now}}:url,':time':now},
+    }}]}));
+   }
    return {success:true,documentUrl:url};
   }finally{await finish();}
  }

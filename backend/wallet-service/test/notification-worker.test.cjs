@@ -171,3 +171,26 @@ test('production cash payout pushes are sent only to a current driver registrati
   if(sends.length) assert.equal(sends[0].data.action,'open_wallet');
  }
 });
+
+test('production review delivers only to a current production driver token',async()=>{
+ const now=1700000000000, sent=[], calls=[];
+ const item={eventId:'DRIVER_REVIEW#event#license',driverId:'driver',recipientApp:'driver',
+  type:'driver_document_review_changed',reviewStatus:'DOCUMENT_REJECTED',
+  title:'وثيقة تحتاج إلى تصحيح',body:'افتح وثائقك',createdAt:new Date(now).toISOString(),attempts:1};
+ const token=(name,env='production')=>({token:name,subjectId:'driver',app:'driver',env});
+ const client={async send(command){
+  const input=command.input;
+  calls.push(input);
+  if(command.constructor.name==='QueryCommand')return {Items:[token('stage','staging'),token('moved'),token('current')]};
+  if(input.ReturnValues)return {Attributes:item};
+  if(input.TableName==='tokens')return {Item:input.Key.token==='current'?token('current'):{...token('moved'),subjectId:'another-driver'}};
+  return {};
+ }};
+ const worker=createWorker(client,async()=>({send:async notice=>sent.push(notice)}),()=>now,
+  {driverReviewTables:{outbox:'outbox',pushTokens:'tokens',lifecycle:'lifecycle'}});
+ await worker.processEvent('unrelated-event');
+ assert.equal(calls.length,0);
+ await worker.processEvent(item.eventId);
+ assert.deepEqual(sent.map(notice=>[notice.token,notice.data.action]),[['current','open_driver_documents']]);
+ assert.match(calls[0].ConditionExpression,/recipientApp/);
+});

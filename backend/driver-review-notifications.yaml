@@ -13,9 +13,10 @@ Resources:
       CodeUri: driver-review-notifications/
       Handler: index.handler
       Runtime: nodejs22.x
-      Timeout: 30
+      Timeout: 120
       Environment:
         Variables:
+          DRIVERS_TABLE: WhizzDrivers_staging
           NOTIFICATIONS_TABLE: staging-WalletNotifications
       Policies:
         - Statement:
@@ -23,9 +24,16 @@ Resources:
               Action: dynamodb:PutItem
               Resource: arn:aws:dynamodb:us-east-1:699561669180:table/staging-WalletNotifications
             - Effect: Allow
+              Action: dynamodb:Scan
+              Resource: arn:aws:dynamodb:us-east-1:699561669180:table/WhizzDrivers_staging
+            - Effect: Allow
               Action: [dynamodb:DescribeStream, dynamodb:GetRecords, dynamodb:GetShardIterator]
               Resource: !Ref DriverStreamArn
       Events:
+        DailyDocumentExpiry:
+          Type: Schedule
+          Properties:
+            Schedule: cron(0 6 * * ? *)
         DriverReviewChanges:
           Type: DynamoDB
           Properties:
