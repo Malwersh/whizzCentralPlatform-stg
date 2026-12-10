@@ -7,6 +7,11 @@ const audit = require('../driver-review/audit-trail');
 const DEFAULT_STAFF_TABLE = 'wizz-production-PlatformStaff';
 const DEFAULT_CUSTOMERS_TABLE = 'wizz-production-Customers';
 const DEFAULT_LIFECYCLE_TABLE = 'wizz-production-AccountDeletion';
+const DEFAULT_ADDRESSES_TABLE = 'wizz-production-Addresses';
+const DEFAULT_ORDERS_TABLE = 'wizz-production-Orders';
+const DEFAULT_WALLETS_TABLE = 'wizz-production-Wallets';
+const DEFAULT_SUPPORT_SESSIONS_TABLE = 'wizz-production-SupportChatSessions';
+const DEFAULT_HOLDS_TABLE = 'wizz-production-Holds';
 const DEFAULT_POOL = 'us-east-1_njh6vaNWj';
 const DEFAULT_CLIENT = '7924qedsr5m1j1bvc3c7va8egk';
 
@@ -46,11 +51,26 @@ function summarizeCustomer(row) {
   };
 }
 
+function summarizeOrder(row) {
+  const amount = Number(row.totalAmount ?? row.total ?? row.grandTotal ?? row.cashCollectedAmount ?? 0);
+  return {
+    orderId: row.orderId || String(row.PK || '').replace(/^ORDER#/, ''),
+    orderNumber: row.orderNumber || row.orderId || '',
+    storeName: row.storeName || row.businessName || '',
+    status: row.status || 'pending',
+    totalAmount: Number.isFinite(amount) ? amount : 0,
+    currency: row.currency || 'IQD',
+    createdAt: row.createdAt || null,
+    updatedAt: row.updatedAt || null,
+  };
+}
+
 function createCustomersApi({
   db,
   verifyAccessToken,
   liveIdentity,
   GetCommand,
+  QueryCommand,
   ScanCommand,
   TransactWriteCommand,
   setCustomerCognitoEnabled,
@@ -61,8 +81,149 @@ function createCustomersApi({
   const STAFF_TABLE = tables.staff || DEFAULT_STAFF_TABLE;
   const CUSTOMERS_TABLE = tables.customers || DEFAULT_CUSTOMERS_TABLE;
   const LIFECYCLE_TABLE = tables.lifecycle || DEFAULT_LIFECYCLE_TABLE;
+  const ADDRESSES_TABLE = tables.addresses || DEFAULT_ADDRESSES_TABLE;
+  const ORDERS_TABLE = tables.orders || DEFAULT_ORDERS_TABLE;
+  const WALLETS_TABLE = tables.wallets || DEFAULT_WALLETS_TABLE;
+  const SUPPORT_SESSIONS_TABLE = tables.supportSessions || DEFAULT_SUPPORT_SESSIONS_TABLE;
+  const HOLDS_TABLE = tables.holds || DEFAULT_HOLDS_TABLE;
   const POOL = auth.poolId || DEFAULT_POOL;
   const CLIENT = auth.clientId || DEFAULT_CLIENT;
+
+  async function queryCustomerOrders(customerId) {
+    if (!QueryCommand) return [];
+    try {
+      const res = await db.send(
+        new QueryCommand({
+          TableName: ORDERS_TABLE,
+          IndexName: 'GSI_User',
+          KeyConditionExpression: 'userId_gsi = :uid',
+          ExpressionAttributeValues: { ':uid': customerId },
+          ScanIndexForward: false,
+          Limit: 25,
+        })
+      );
+      return (res.Items || []).filter((o) => !o.isDeleted && !o.deletedAt).map(summarizeOrder);
+    } catch {
+      return [];
+    }
+  }
+
+  async function queryCustomerAddresses(customerId) {
+    if (!QueryCommand) return [];
+    try {
+      const res = await db.send(
+        new QueryCommand({
+          TableName: ADDRESSES_TABLE,
+          IndexName: 'userId-index',
+          KeyConditionExpression: 'userId = :uid',
+          ExpressionAttributeValues: { ':uid': customerId },
+          Limit: 20,
+        })
+      );
+      return (res.Items || []).map((a) => ({
+        addressId: a.addressId || '',
+        name: a.name || a.addressType || 'عنوان',
+        fullAddress: a.fullAddress || a.detailedAddress || [a.district, a.neighborhood, a.landmark].filter(Boolean).join(' · ') || '—',
+        district: a.district || '',
+        neighborhood: a.neighborhood || '',
+        isDefault: Boolean(a.isDefault),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  async function queryCustomerWallet(customerId) {
+    try {
+      const res = await db.send(
+        new GetCommand({
+          TableName: WALLETS_TABLE,
+          Key: { walletId: 'WALLET#CUSTOMER#' + customerId, sk: 'META' },
+          ConsistentRead: true,
+        })
+      );
+      const w = res.Item;
+      if (!w) return null;
+      return {
+        walletId: w.walletId,
+        availableBalance: Number(w.availableBalance ?? 0),
+        lockedBalance: Number(w.lockedBalance ?? 0),
+        currency: w.currency || 'IQD',
+        status: w.status || 'ACTIVE',
+        updatedAt: w.updatedAt || null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function queryCustomerSupportSessions(customerId) {
+    try {
+      const res = await db.send(
+        new ScanCommand({
+          TableName: SUPPORT_SESSIONS_TABLE,
+          FilterExpression: 'customerId = :uid OR userId = :uid',
+          ExpressionAttributeValues: { ':uid': customerId },
+          Limit: 100,
+        })
+      );
+      return (res.Items || [])
+        .map((s) => ({
+          sessionId: s.sessionId || '',
+          status: s.status || 'open',
+          orderId: s.orderId || null,
+          createdAt: s.createdAt || null,
+          lastMessageAt: s.lastMessageAt || s.createdAt || null,
+          unreadAgent: Number(s.unreadAgent ?? 0),
+        }))
+        .sort((a, b) => String(b.lastMessageAt || '').localeCompare(String(a.lastMessageAt || '')));
+    } catch {
+      return [];
+    }
+  }
+
+  async function queryOrderCases(orders) {
+    if (!QueryCommand || !orders.length) return { complaints: [], cashCases: [] };
+    const complaints = [];
+    const cashCases = [];
+    for (const o of orders.slice(0, 15)) {
+      try {
+        const res = await db.send(
+          new QueryCommand({
+            TableName: HOLDS_TABLE,
+            KeyConditionExpression: 'orderId = :oid',
+            ExpressionAttributeValues: { ':oid': o.orderId },
+            Limit: 20,
+          })
+        );
+        for (const item of res.Items || []) {
+          const sk = String(item.sk || '');
+          if (sk.startsWith('COMPLAINT#') || item.caseType === 'CUSTOMER_POST_DELIVERY_CASE') {
+            complaints.push({
+              caseId: item.caseId || sk,
+              orderId: o.orderId,
+              orderNumber: o.orderNumber,
+              state: item.state || item.status || 'OPEN',
+              createdAt: item.createdAt || null,
+              updatedAt: item.updatedAt || null,
+            });
+          } else if (sk.startsWith('CASH#') || sk.includes('REFUND') || item.kind === 'CUSTOMER_CASH_CASE') {
+            cashCases.push({
+              caseId: item.caseId || sk,
+              orderId: o.orderId,
+              orderNumber: o.orderNumber,
+              state: item.state || item.status || 'OPEN',
+              amount: Number(item.amount ?? item.remedyAmountIqd ?? 0),
+              createdAt: item.createdAt || null,
+            });
+          }
+        }
+      } catch {
+        // skip individual hold query failure
+      }
+    }
+    return { complaints, cashCases };
+  }
 
   return async (event) => {
     try {
@@ -70,13 +231,16 @@ function createCustomersApi({
       const path = event.path || '';
       const listing = path === '/staff/customers' && method === 'GET';
       const detailMatch = path.match(/^\/staff\/customers\/([^/]+)$/);
-      const subMatch = path.match(/^\/staff\/customers\/([^/]+)\/(account-deletion|status)$/);
+      const subMatch = path.match(
+        /^\/staff\/customers\/([^/]+)\/(account-deletion|status|profile|orders|wallet|support)$/
+      );
 
       const isDetail = Boolean(detailMatch && method === 'GET');
-      const isDeletion = Boolean(subMatch && subMatch[2] === 'account-deletion' && method === 'GET');
-      const isStatusWrite = Boolean(subMatch && subMatch[2] === 'status' && method === 'POST');
+      const subRoute = subMatch?.[2] || null;
+      const isGetSub = Boolean(subMatch && method === 'GET' && ['account-deletion', 'orders', 'wallet', 'support'].includes(subRoute));
+      const isPostSub = Boolean(subMatch && method === 'POST' && ['status', 'profile'].includes(subRoute));
 
-      if (!listing && !isDetail && !isDeletion && !isStatusWrite) {
+      if (!listing && !isDetail && !isGetSub && !isPostSub) {
         fail('NOT_FOUND', 404);
       }
 
@@ -237,27 +401,76 @@ function createCustomersApi({
         };
       };
 
-      if (isDeletion) {
+      if (subRoute === 'account-deletion') {
         return response(200, {
           customer: summarizeCustomer(customer),
           deletionRequest: await readDeletionRequest(),
         });
       }
 
+      if (subRoute === 'orders') {
+        const orders = await queryCustomerOrders(customerId);
+        const deliveredOrders = orders.filter((o) => o.status === 'delivered').length;
+        const cancelledOrders = orders.filter((o) => ['cancelled', 'rejected', 'expired'].includes(o.status)).length;
+        const totalSpent = orders
+          .filter((o) => o.status === 'delivered')
+          .reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+        return response(200, {
+          orders,
+          summary: {
+            totalOrders: orders.length,
+            deliveredOrders,
+            cancelledOrders,
+            totalSpent,
+            currency: orders[0]?.currency || 'IQD',
+          },
+        });
+      }
+
+      if (subRoute === 'wallet') {
+        const [wallet, orders] = await Promise.all([
+          queryCustomerWallet(customerId),
+          queryCustomerOrders(customerId),
+        ]);
+        const { cashCases } = await queryOrderCases(orders);
+        return response(200, {
+          wallet,
+          points: Number(customer.points ?? customer.loyaltyPoints ?? 0),
+          cashCases,
+        });
+      }
+
+      if (subRoute === 'support') {
+        const [sessions, orders] = await Promise.all([
+          queryCustomerSupportSessions(customerId),
+          queryCustomerOrders(customerId),
+        ]);
+        const { complaints } = await queryOrderCases(orders);
+        return response(200, { sessions, complaints });
+      }
+
       if (isDetail) {
+        const [deletionRequest, addresses] = await Promise.all([
+          readDeletionRequest(),
+          queryCustomerAddresses(customerId),
+        ]);
         return response(200, {
           customer: {
             ...summarizeCustomer(customer),
+            phoneVerified: Boolean(customer.phoneVerified),
+            preferredLanguage: customer.preferredLanguage || 'ar',
+            adminNotes: customer.adminNotes || '',
             suspensionReason: customer.suspensionReason || null,
             suspendedAt: customer.suspendedAt || null,
             suspendedBy: customer.suspendedBy || null,
           },
-          deletionRequest: await readDeletionRequest(),
+          addresses,
+          deletionRequest,
           canManageStatus,
         });
       }
 
-      // POST /staff/customers/{customerId}/status
+      // POST routes require admin management permission
       if (!canManageStatus) {
         fail('PERMISSION_REQUIRED', 403);
       }
@@ -272,6 +485,56 @@ function createCustomersApi({
         fail('INVALID_BODY', 400);
       }
 
+      if (subRoute === 'profile') {
+        const nextName = typeof body.name === 'string' ? body.name.trim() : '';
+        const nextNotes = typeof body.adminNotes === 'string' ? body.adminNotes.trim() : '';
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+        if (!nextName || nextName.length > 120 || nextNotes.length > 1000 || reason.length < 3 || reason.length > 500) {
+          fail('INVALID_PROFILE_UPDATE', 400);
+        }
+        if (customer.deletionRequestId) {
+          fail('ACCOUNT_CLOSING', 409);
+        }
+        const at = new Date(now()).toISOString();
+        const beforeSummary = { ...summarizeCustomer(customer), adminNotes: customer.adminNotes || '' };
+        const afterSummary = { ...beforeSummary, name: nextName, adminNotes: nextNotes, updatedAt: at };
+
+        await db.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: CUSTOMERS_TABLE,
+                  Key: { userId: customerId },
+                  UpdateExpression: 'SET #name=:name, adminNotes=:notes, updatedAt=:at, updatedBy=:by',
+                  ConditionExpression:
+                    'attribute_exists(userId) AND attribute_not_exists(deletedAt) AND attribute_not_exists(deletionRequestId)',
+                  ExpressionAttributeNames: { '#name': 'name' },
+                  ExpressionAttributeValues: {
+                    ':name': nextName,
+                    ':notes': nextNotes,
+                    ':at': at,
+                    ':by': actor.employeeId,
+                  },
+                },
+              },
+              audit.write(
+                STAFF_TABLE,
+                actor,
+                customerId,
+                'CUSTOMER_PROFILE_UPDATED',
+                beforeSummary,
+                { ...afterSummary, reason },
+                randomUUID()
+              ),
+            ],
+          })
+        );
+
+        return response(200, { customer: afterSummary, canManageStatus });
+      }
+
+      // POST /staff/customers/{customerId}/status
       const decision = String(body.decision || '').toUpperCase();
       const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
       if (!['SUSPENDED', 'ACTIVE'].includes(decision) || reason.length < 3 || reason.length > 500) {
@@ -344,4 +607,4 @@ function createCustomersApi({
   };
 }
 
-module.exports = { createCustomersApi, summarizeCustomer, normalizeStatus };
+module.exports = { createCustomersApi, summarizeCustomer, summarizeOrder, normalizeStatus };

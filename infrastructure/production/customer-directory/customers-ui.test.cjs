@@ -78,8 +78,9 @@ test('customers.html matches Drivers layout, classes, and build_admin_frontend.p
 
 test('customers.js handles listing, search, detail view, validation, and suspend action', async () => {
   const ids = [
-    'message', 'retry', 'directory', 'search', 'customers', 'more',
-    'detail', 'customer-name', 'close', 'profile-view', 'account-view',
+    'message', 'retry', 'directory', 'search', 'summary', 'customers', 'more',
+    'detail', 'customer-name', 'close',
+    'profile-view', 'orders-view', 'wallet-view', 'support-view', 'account-view',
     'detail-message', 'customer-details',
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, new FakeEl('div')]));
@@ -188,7 +189,7 @@ test('customers.js handles listing, search, detail view, validation, and suspend
   elements['account-view'].click();
   await new Promise((r) => setTimeout(r, 20));
   const reasonInput = elements['customer-details'].findAll((n) => n.id === 'status-reason')[0];
-  const suspendBtn = elements['customer-details'].findAll((n) => n.tagName === 'BUTTON')[0];
+  const suspendBtn = elements['customer-details'].findAll((n) => n.tagName === 'BUTTON' && n.textContent.includes('تعليق'))[0];
   assert.ok(reasonInput && suspendBtn);
 
   // Short reason blocked

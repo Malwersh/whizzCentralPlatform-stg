@@ -190,3 +190,84 @@ test('suspends and reactivates customer with mandatory reason, audit trail, and 
   });
   assert.equal(denied.statusCode, 403);
 });
+
+test('supports orders, wallet, support endpoints and audited profile updates', async () => {
+  class FakeQuery { constructor(input) { this.input = input; } }
+  const txCalls = [];
+  const handler = createCustomersApi({
+    db: {
+      send: async (cmd) => {
+        if (cmd instanceof FakeGet) {
+          if (cmd.input.TableName === 'wizz-production-PlatformStaff') {
+            return { Item: { employeeId: CLAIMS.sub, name: 'غيث', status: 'ACTIVE', version: 1, roles: ['bootstrap_admin'], scope: { allRegions: true, regionIds: [] } } };
+          }
+          if (cmd.input.TableName === 'wizz-production-Customers') {
+            return { Item: { userId: 'c1', name: 'غيث', phone: '+9647701234567', status: 'ACTIVE', points: 120 } };
+          }
+          if (cmd.input.TableName === 'wizz-production-Wallets') {
+            return { Item: { walletId: 'WALLET#CUSTOMER#c1', availableBalance: 15000, lockedBalance: 0, currency: 'IQD', status: 'ACTIVE' } };
+          }
+          return { Item: null };
+        }
+        if (cmd instanceof FakeQuery) {
+          if (cmd.input.TableName === 'wizz-production-Orders') {
+            return { Items: [{ orderId: 'o1', orderNumber: 'ORD1001', storeName: 'مطعم النور', status: 'delivered', totalAmount: 18000, currency: 'IQD', createdAt: '2026-12-10T10:00:00Z' }] };
+          }
+          if (cmd.input.TableName === 'wizz-production-Addresses') {
+            return { Items: [{ addressId: 'a1', name: 'المنزل', fullAddress: 'الكرادة', isDefault: true }] };
+          }
+          if (cmd.input.TableName === 'wizz-production-Holds') {
+            return { Items: [{ sk: 'COMPLAINT#1', caseId: 'case-1', state: 'OPEN', createdAt: '2026-12-10T11:00:00Z' }] };
+          }
+          return { Items: [] };
+        }
+        if (cmd instanceof FakeScan) {
+          if (cmd.input.TableName === 'wizz-production-SupportChatSessions') {
+            return { Items: [{ sessionId: 's1', status: 'waiting_for_agent', lastMessageAt: '2026-12-10T12:00:00Z', unreadAgent: 1 }] };
+          }
+          return { Items: [] };
+        }
+        if (cmd instanceof FakeTx) {
+          txCalls.push(cmd.input);
+          return {};
+        }
+        return {};
+      },
+    },
+    GetCommand: FakeGet,
+    QueryCommand: FakeQuery,
+    ScanCommand: FakeScan,
+    TransactWriteCommand: FakeTx,
+    verifyAccessToken: async () => CLAIMS,
+    liveIdentity: async () => ({
+      Enabled: true,
+      UserStatus: 'CONFIRMED',
+      UserAttributes: [{ Name: 'sub', Value: CLAIMS.sub }],
+      UserMFASettingList: ['SOFTWARE_TOKEN_MFA'],
+    }),
+    now: () => NOW,
+  });
+
+  const ordRes = JSON.parse((await handler({ httpMethod: 'GET', path: '/staff/customers/c1/orders', headers: authHeader })).body);
+  assert.equal(ordRes.summary.totalOrders, 1);
+  assert.equal(ordRes.summary.totalSpent, 18000);
+
+  const walRes = JSON.parse((await handler({ httpMethod: 'GET', path: '/staff/customers/c1/wallet', headers: authHeader })).body);
+  assert.equal(walRes.wallet.availableBalance, 15000);
+  assert.equal(walRes.points, 120);
+
+  const supRes = JSON.parse((await handler({ httpMethod: 'GET', path: '/staff/customers/c1/support', headers: authHeader })).body);
+  assert.equal(supRes.sessions.length, 1);
+  assert.equal(supRes.complaints.length, 1);
+
+  const profRes = await handler({
+    httpMethod: 'POST',
+    path: '/staff/customers/c1/profile',
+    headers: authHeader,
+    body: JSON.stringify({ name: 'غيث اللهيبي', adminNotes: 'زبون مميز', reason: 'تصحيح الاسم بطلب الزبون' }),
+  });
+  assert.equal(profRes.statusCode, 200);
+  assert.equal(JSON.parse(profRes.body).customer.name, 'غيث اللهيبي');
+  assert.equal(txCalls.length, 1);
+  assert.equal(txCalls[0].TransactItems.length, 2);
+});

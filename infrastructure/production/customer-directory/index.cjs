@@ -4,6 +4,7 @@ const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
 const {
   DynamoDBDocumentClient,
   GetCommand,
+  QueryCommand,
   ScanCommand,
   TransactWriteCommand,
 } = require('@aws-sdk/lib-dynamodb');
@@ -33,6 +34,7 @@ const verifier = CognitoJwtVerifier.create({
 exports.handler = createCustomersApi({
   db,
   GetCommand,
+  QueryCommand,
   ScanCommand,
   TransactWriteCommand,
   verifyAccessToken: (token) => verifier.verify(token),
@@ -52,6 +54,11 @@ exports.handler = createCustomersApi({
     staff: process.env.STAFF_TABLE || 'wizz-production-PlatformStaff',
     customers: process.env.CUSTOMERS_TABLE || 'wizz-production-Customers',
     lifecycle: process.env.LIFECYCLE_TABLE || 'wizz-production-AccountDeletion',
+    addresses: process.env.ADDRESSES_TABLE || 'wizz-production-Addresses',
+    orders: process.env.ORDERS_TABLE || 'wizz-production-Orders',
+    wallets: process.env.WALLETS_TABLE || 'wizz-production-Wallets',
+    supportSessions: process.env.SUPPORT_SESSIONS_TABLE || 'wizz-production-SupportChatSessions',
+    holds: process.env.HOLDS_TABLE || 'wizz-production-Holds',
   },
   auth: {
     poolId: adminPoolId,
