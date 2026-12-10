@@ -33,8 +33,12 @@ function supportReply(session, message, inboxTable, lifecycleTable, sessionUpdat
     if (session?.userType !== 'driver' || message.senderType !== 'agent') return [];
     const driverId = session.driverId;
     if (!validId(driverId) || session.userId !== driverId) return [];
+    const rawText = typeof message?.text === 'string' ? message.text.replace(/\s+/g, ' ').trim() : '';
+    const replyBody = rawText
+        ? (rawText.length > 160 ? rawText.slice(0, 159) + '…' : rawText)
+        : (message?.attachment || message?.attachmentId ? 'أرفق فريق الدعم صورة.' : 'وصل رد على محادثتك.');
     const item = notice(driverId, 'support_reply', message.messageId, message.createdAt,
-        'رد جديد من الدعم', 'افتح محادثة الدعم للاطلاع على الرد.');
+        'رد جديد من الدعم', replyBody);
     sessionUpdate.ConditionExpression += ' AND driverId=:inboxDriver AND userId=:inboxDriver AND userType=:inboxRole';
     Object.assign(sessionUpdate.ExpressionAttributeValues, {':inboxDriver': driverId, ':inboxRole': 'driver'});
     return [openDriver(lifecycleTable, driverId), put(inboxTable, item)];

@@ -82,19 +82,31 @@ function createHandler(client, now = Date.now) {
       if (prior?.status === review.status && prior?.reviewedAt === review.reviewedAt &&
           prior?.documentUrl === review.documentUrl) continue;
       const approved = review.status === 'APPROVED';
+      const rejectReason = !approved && typeof review.reason === 'string'
+        ? review.reason.replace(/\s+/g, ' ').trim().slice(0, 140)
+        : '';
       await enqueue(row, 'DRIVER_REVIEW#' + eventId + '#' + doc.id,
         'DOCUMENT_' + review.status,
         approved ? 'تم اعتماد وثيقتك' : 'وثيقة تحتاج إلى تصحيح',
-        approved ? `تم اعتماد ${doc.label}.` : `راجع سبب التصحيح وارفع نسخة جديدة من ${doc.label}.`);
+        approved
+          ? `تم اعتماد ${doc.label}.`
+          : rejectReason
+            ? `السبب: ${rejectReason} — ارفع نسخة جديدة من ${doc.label}.`
+            : `راجع سبب التصحيح وارفع نسخة جديدة من ${doc.label}.`);
     }
 
     for (const doc of documents(row)) {
       const rejected = (doc.replacement ?? row.pendingPersonalDocuments?.[doc.id])?.review;
       if (rejected?.status !== 'REJECTED' ||
           rejected.reviewedAt === (old.pendingPersonalDocuments?.[doc.id] ?? old.vehicleRegistry?.items?.[doc.id.slice(8)]?.pendingRenewal)?.review?.reviewedAt) continue;
+      const replacementReason = typeof rejected.reason === 'string'
+        ? rejected.reason.replace(/\s+/g, ' ').trim().slice(0, 140)
+        : '';
       await enqueue(row, 'DRIVER_REVIEW#' + eventId + '#replacement#' + doc.id,
         'DOCUMENT_REJECTED', 'الوثيقة البديلة تحتاج إلى تصحيح',
-        `راجع سبب التصحيح وارفع نسخة جديدة من ${doc.label}.`);
+        replacementReason
+          ? `السبب: ${replacementReason} — ارفع نسخة جديدة من ${doc.label}.`
+          : `راجع سبب التصحيح وارفع نسخة جديدة من ${doc.label}.`);
     }
   }
 

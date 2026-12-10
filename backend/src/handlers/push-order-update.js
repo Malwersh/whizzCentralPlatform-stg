@@ -53,12 +53,13 @@ function statusTitle(status) {
   }
 }
 
-function statusBody({ orderNumber, businessName }) {
+function statusBody({ orderNumber, businessName, etaText }) {
   const parts = [];
-  if (orderNumber) parts.push(`طلب #${orderNumber}`);
   if (businessName) parts.push(`من ${businessName}`);
+  if (etaText) parts.push(etaText);
+  if (orderNumber) parts.push(`طلب #${orderNumber}`);
   if (parts.length === 0) return 'افتح التطبيق لعرض التفاصيل';
-  return `${parts.join(' - ')} - افتح التطبيق لعرض التفاصيل`;
+  return parts.join(' · ');
 }
 
 exports.sendOrderUpdate = async (event) => {
@@ -71,9 +72,11 @@ exports.sendOrderUpdate = async (event) => {
     if (!order || order.orderId !== event.orderId || order.isDeleted || order.deletedAt || order.deletionRequestId) return {skipped:true};
     const inbox = require('../utils/customer-inbox');
     const recipient = await inbox.subject(dynamodb, order.userId || order.customerId, order.userSub);
+    const arrivalContent = require('./order-arrival-content').content(order);
+    const terminalOrder = require('./live-activity-order-access').terminal(order.status);
     if (recipient) await inbox.record(dynamodb, {
       subjectId:recipient,eventKey:`${order.orderId}:${order.status}:${order.updatedAt || order.createdAt}`,
-      type:'order_update',title:statusTitle(order.status),body:statusBody({orderNumber:order.orderNumber || order.orderId,businessName:order.businessName}),
+      type:'order_update',title:statusTitle(order.status),body:statusBody({orderNumber:order.orderNumber || order.orderId,businessName:order.businessName || order.storeName,etaText:terminalOrder ? '' : arrivalContent.etaText}),
       orderId:order.orderId,orderNumber:order.orderNumber || order.orderId,
     });
     if(event.cancellationChange){
@@ -137,10 +140,18 @@ exports.sendOrderUpdate = async (event) => {
     const alertsEnabled = customerPreferences.allowed(await customerPreferences.read(dynamodb, userId), 'order');
     const inbox = require('../utils/customer-inbox');
     const inboxSubject = tracking ? await inbox.subject(dynamodb, userId, canonical.userSub) : null;
+    const resolvedStatus = canonical?.status || status;
+    const isTerminal = require('./live-activity-order-access').terminal(resolvedStatus);
+    const resolvedTitle = statusTitle(resolvedStatus);
+    const resolvedBody = statusBody({
+      orderNumber: canonical?.orderNumber || orderNumber || orderId,
+      businessName: canonical?.businessName || canonical?.storeName || businessName,
+      etaText: isTerminal ? '' : (tracking?.etaText || ''),
+    });
     const eventId = inboxSubject ? await inbox.record(dynamodb, {
       subjectId: inboxSubject, eventKey: `${orderId}:${canonical.status}:${canonical.updatedAt || canonical.createdAt}`,
-      type: 'order_update', title: statusTitle(canonical.status),
-      body: statusBody({orderNumber: canonical.orderNumber || orderNumber || orderId, businessName: canonical.businessName || businessName}),
+      type: 'order_update', title: resolvedTitle,
+      body: resolvedBody,
       orderId, orderNumber: canonical.orderNumber || orderNumber || orderId,
     }) : null;
     const tokensResp = await dynamodb.send(
@@ -158,11 +169,8 @@ exports.sendOrderUpdate = async (event) => {
       return ok({ success: false, error: 'No tokens registered for userId', userId, tokensCount: 0 });
     }
 
-    const title = statusTitle(canonical?.status || status);
-    const bodyText = statusBody({
-      orderNumber: orderNumber || orderId,
-      businessName: businessName || ''
-    });
+    const title = resolvedTitle;
+    const bodyText = resolvedBody;
 
     const data = toStringMap({
       title,

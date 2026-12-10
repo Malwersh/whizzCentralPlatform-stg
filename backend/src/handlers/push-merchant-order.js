@@ -83,7 +83,10 @@ exports.sendMerchantOrder = async (event) => {
       }));
       items=tokensResp.Items||[];
     }
-    const notification = merchantOrderNotice(action, body.status, orderNumber);
+    const notification = merchantOrderNotice(action, body.status, orderNumber, {
+      itemsCount: body.itemsCount ?? (Array.isArray(body.items) ? body.items.length : undefined),
+      totalAmount: body.totalAmount ?? body.total,
+    });
     const collapseId = createHash('sha256').update(JSON.stringify([
       orderId, action, body.eventId ?? body.cancellationRequestId ?? body.status ?? '',
     ])).digest('hex');

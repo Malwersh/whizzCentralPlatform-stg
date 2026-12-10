@@ -227,7 +227,7 @@ test('inbox stores one private driver support notice and respects account deleti
     assert.equal(notice.recipientApp,'driver');
     assert.equal(notice.driverId,'driver-alpha');
     assert.equal(notice.deliveryStatus,'STORED');
-    assert.ok(!JSON.stringify(notice).includes('نص خاص'));
+    assert.equal(notice.body, 'نص خاص');
     f.put('lifecycle',{pk:'ACCOUNT_LIFECYCLE#DRIVER#driver-alpha',sk:'META'},{pk:'lock'});
     await f.call('staff','$default',{...frame,clientMessageId:'second'});
     assert.equal(f.sent.at(-1).type,'error');

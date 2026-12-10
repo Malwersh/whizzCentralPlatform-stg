@@ -23,8 +23,14 @@ async function subject(db,userId,expectedSubject){
  if(expectedSubject && profile.cognitoSub && expectedSubject!==profile.cognitoSub)return null;
  return profile.cognitoSub||expectedSubject||profile.userId;
 }
+function previewReply(message,fallback){
+ const text=typeof message?.text==='string'?message.text.replace(/\s+/g,' ').trim():'';
+ if(text)return text.length>160?text.slice(0,159)+'…':text;
+ if(message?.attachment||message?.attachmentId)return 'أرفق فريق الدعم صورة.';
+ return fallback;
+}
 function supportReply(session,message){
  if(message.senderType!=='agent'||session.userType!=='customer')return null;
- return build({subjectId:session.customerId,eventKey:message.messageId,type:'support_reply',title:'رد جديد من الدعم',body:'وصل رد على محادثتك. افتح التطبيق للاطلاع عليه.',sessionId:session.sessionId,...(session.orderId?{orderId:session.orderId}:{}),at:message.createdAt,pending:true});
+ return build({subjectId:session.customerId,eventKey:message.messageId,type:'support_reply',title:'رد جديد من الدعم',body:previewReply(message,'وصل رد على محادثتك.'),sessionId:session.sessionId,...(session.orderId?{orderId:session.orderId}:{}),at:message.createdAt,pending:true});
 }
 module.exports={build,record,subject,supportReply};
