@@ -43,18 +43,15 @@ function merchantOrderNotice(action, status, orderNumber, details) {
   const copy = knownStatus ? { title: knownStatus[0], body: knownStatus[1] }
     : Object.hasOwn(events, action) ? events[action]
       : { title: 'تحديث على طلب', body: 'راجع حالة الطلب من قائمة طلبات الفرع.' };
-  const reference = typeof orderNumber === 'string' && /^ORD[0-9]{6,24}$/.test(orderNumber)
-    ? orderNumber : '';
   if (action === 'new_order' && details && typeof details === 'object') {
     const parts = [];
     const itemsCount = Number(details.itemsCount);
     const totalAmount = Number(details.totalAmount);
     if (Number.isInteger(itemsCount) && itemsCount > 0) parts.push(`${itemsCount} أصناف`);
     if (Number.isFinite(totalAmount) && totalAmount > 0) parts.push(`الإجمالي ${totalAmount.toLocaleString('en-US')} د.ع`);
-    if (reference) parts.push(`رقم الطلب ${reference}`);
     if (parts.length > 0) return { ...copy, body: parts.join(' · ') };
   }
-  return {...copy, body: reference ? copy.body + ' رقم الطلب ' + reference + '.' : copy.body};
+  return copy;
 }
 
 module.exports = {merchantOrderNotice};

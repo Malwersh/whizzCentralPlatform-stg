@@ -53,11 +53,10 @@ function statusTitle(status) {
   }
 }
 
-function statusBody({ orderNumber, businessName, etaText }) {
+function statusBody({ businessName, etaText }) {
   const parts = [];
   if (businessName) parts.push(`من ${businessName}`);
   if (etaText) parts.push(etaText);
-  if (orderNumber) parts.push(`طلب #${orderNumber}`);
   if (parts.length === 0) return 'افتح التطبيق لعرض التفاصيل';
   return parts.join(' · ');
 }
