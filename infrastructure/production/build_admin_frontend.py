@@ -7,7 +7,7 @@ from build_admin_pricing_portal import pricing_assets, PAGE as PRICING_WORKSPACE
 ROOT=Path(__file__).resolve().parent
 REPO=ROOT.parent.parent
 PLATFORM_PAGES=(
- 'pages/dashboard.html','pages/drivers.html','pages/regions.html','pages/legal-documents.html',
+ 'pages/dashboard.html','pages/customers.html','pages/drivers.html','pages/regions.html','pages/legal-documents.html',
  'pages/account-security.html','pages/notification-sounds.html','pages/driver-delivery-settings.html','pages/merchant-onboarding.html','pages/wallets.html','pages/order-cancellation.html',
  'pages/order-monitoring.html', 'pages/pickup-issues.html', RETURN_WORKSPACE, CASH_WORKSPACE,
  'pages/customer-home.html','pages/customer-interfaces.html','pages/merchants.html','pages/merchant-settlements.html',
@@ -20,7 +20,8 @@ NAVIGATION_GROUPS=(
                     ('pickup-issues','بلاغات قبل الاستلام'),
                     ('order-cancellation','طلبات الإلغاء'),
                     ('order-returns','المرتجعات بعد الاستلام'))),
- ('الزبائن وتطبيق الزبون', (('customer-home','واجهات تطبيق الزبون'),
+ ('الزبائن وتطبيق الزبون', (('customers','حسابات الزبائن'),
+                           ('customer-home','واجهات تطبيق الزبون'),
                            ('order-complaints','شكاوى الطلبات'),('benefits','مزايا الزبائن'))),
  ('السائقون وتطبيق السائق', (('drivers','السائقون'),
                             ('driver-delivery-settings','خريطة السائق والتوصيل'))),
@@ -47,7 +48,7 @@ SETTLEMENT_SCRIPTS=(
  'merchant-period-print.js','merchant-financial-account.js','merchant-off-cycle.js',
  'finance-workspace.js','settlement-schedules.js','settlement-orders.js',
 )
-PAGE_SCOPE=['identity','driver-directory-read-only','regions-administration','legal-administration',
+PAGE_SCOPE=['identity','customer-directory','driver-directory-read-only','regions-administration','legal-administration',
  'merchant-onboarding-administration','wallets-read-only','customer-home-layout',
  'merchant-directory-and-review','order-monitoring','order-cancellation-review','merchant-settlements','cancellation-compensation','customer-order-complaints','order-returns','platform-benefits','platform-campaigns','shared-funding']
 LAYOUT_STYLE='<style>body.platform-layout{font-family:Wizz,Tahoma,sans-serif}.platform-layout main.platform-main{max-width:none;margin:0 248px 0 0;padding:32px}@media(max-width:800px){.platform-layout main.platform-main{margin:0;padding:20px 16px}}</style>'
@@ -213,7 +214,7 @@ def build(output,vendors,*,support_socket_url=None,staff_management=False,audit_
  for name in ('first_nitification_sound.wav','driver_original.wav','merchant_bell.wav','driver_offer.wav','online_chime.wav','soft_chime.wav'):
   path='assets/sounds/'+name
   write(path,(REPO/'frontend'/path).read_bytes())
- for source,target in [('dashboard.html','pages/dashboard.html'),('dashboard.css','dashboard.css'),('account-security.html','pages/account-security.html'),('notification-sounds.html','pages/notification-sounds.html'),('notification-sounds.js','notification-sounds.js'),('driver-delivery-settings.html','pages/driver-delivery-settings.html'),('settings-driver-map-329.js','settings-driver-map-329.js'),('settings-delivery-operations.js','settings-delivery-operations.js'),('portal.css','portal.css'),('portal.js','portal.js'),('wallets.html','pages/wallets.html'),('wallets.js','wallets.js'),('drivers.html','pages/drivers.html'),('drivers.js','drivers.js'),('driver-review.js','driver-review.js'),('regions.html','pages/regions.html'),('merchant-onboarding.html','pages/merchant-onboarding.html'),('merchant-onboarding.js','merchant-onboarding.js'),('customer-home.html','pages/customer-home.html'),('customer-interfaces.html','pages/customer-interfaces.html'),('customer-interfaces.js','customer-interfaces.js'),('customer-home.js','customer-home.js'),('customer-home-slides.js','customer-home-slides.js'),('customer-home.css','customer-home.css'),('merchants.html','pages/merchants.html'),('merchants.js','merchants.js'),('merchants.css','merchants.css'),('merchant-commercial.js','merchant-commercial.js')]:write(target,(ROOT/'admin-web'/source).read_bytes())
+ for source,target in [('dashboard.html','pages/dashboard.html'),('dashboard.css','dashboard.css'),('account-security.html','pages/account-security.html'),('notification-sounds.html','pages/notification-sounds.html'),('notification-sounds.js','notification-sounds.js'),('driver-delivery-settings.html','pages/driver-delivery-settings.html'),('settings-driver-map-329.js','settings-driver-map-329.js'),('settings-delivery-operations.js','settings-delivery-operations.js'),('portal.css','portal.css'),('portal.js','portal.js'),('wallets.html','pages/wallets.html'),('wallets.js','wallets.js'),('customers.html','pages/customers.html'),('customers.js','customers.js'),('drivers.html','pages/drivers.html'),('drivers.js','drivers.js'),('driver-review.js','driver-review.js'),('regions.html','pages/regions.html'),('merchant-onboarding.html','pages/merchant-onboarding.html'),('merchant-onboarding.js','merchant-onboarding.js'),('customer-home.html','pages/customer-home.html'),('customer-interfaces.html','pages/customer-interfaces.html'),('customer-interfaces.js','customer-interfaces.js'),('customer-home.js','customer-home.js'),('customer-home-slides.js','customer-home-slides.js'),('customer-home.css','customer-home.css'),('merchants.html','pages/merchants.html'),('merchants.js','merchants.js'),('merchants.css','merchants.css'),('merchant-commercial.js','merchant-commercial.js')]:write(target,(ROOT/'admin-web'/source).read_bytes())
  wallet_page=output/'pages/wallets.html'
  reconciliation_script=(ROOT/'admin-web/wallet-reconciliation.js').read_bytes()
  reconciliation_version=hashlib.sha256(reconciliation_script).hexdigest()[:12]
@@ -236,6 +237,12 @@ def build(output,vendors,*,support_socket_url=None,staff_management=False,audit_
   revision=hashlib.sha256(content).hexdigest()[:12]
   driver_page=driver_page.replace(f'/{name}"',f'/{name}?v={revision}"')
  write('pages/drivers.html',driver_page)
+ customer_page=(output/'pages/customers.html').read_text()
+ customer_script=(ROOT/'admin-web/customers.js').read_bytes()
+ write('customers.js',customer_script)
+ customer_rev=hashlib.sha256(customer_script).hexdigest()[:12]
+ customer_page=customer_page.replace('/customers.js"',f'/customers.js?v={customer_rev}"')
+ write('pages/customers.html',customer_page)
  write('home-topic-editor.css',(REPO/'frontend/home-topic-editor.css').read_bytes())
  write('home-topic-editor.js',(REPO/'frontend/home-topic-editor.js').read_bytes())
  write('public-menu-categories.js',(REPO/'frontend/public-menu-categories.js').read_bytes())
