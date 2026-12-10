@@ -143,13 +143,13 @@ function createReviewApi({db,verifyAccessToken,liveIdentity,GetCommand,ScanComma
  }
  if(match[2]==='documents/view'){
  const q=event.queryStringParameters||{};
- if(Object.keys(q).some(k=>!['kind','vehicleId','requestId'].includes(k)))fail('INVALID_DOCUMENT_SELECTION',400);
+ if(Object.keys(q).some(k=>!['kind','vehicleId','requestId','replacement'].includes(k)))fail('INVALID_DOCUMENT_SELECTION',400);
  let url;
- if(['drivingLicense','nationalId'].includes(q.kind)&&!q.vehicleId)url=profile[q.kind+'Url'];
+ if(['drivingLicense','nationalId'].includes(q.kind)&&!q.vehicleId)url=q.replacement==='true'?profile.pendingPersonalDocuments?.[q.kind]?.url:profile[q.kind+'Url'];
  else if(q.kind==='nameChangeEvidence'&&!q.vehicleId&&proposal&&q.requestId===proposal.id&&
    proposal.evidenceUrl?.startsWith('s3://'+BUCKET+'/drivers/'+driverId+'/name_change_evidence/'))url=proposal.evidenceUrl;
  else if(q.kind==='profilePhoto'&&!q.vehicleId)url=profile.pendingProfilePhotoUrl;
- else if(q.kind==='registrationPaper'&&typeof q.vehicleId==='string')url=vehicles.registry(profile).items[q.vehicleId]?.registrationUrl;
+ else if(q.kind==='registrationPaper'&&typeof q.vehicleId==='string'){const vehicle=vehicles.registry(profile).items[q.vehicleId];url=q.replacement==='true'?vehicle?.pendingRenewal?.url:vehicle?.registrationUrl;}
  else fail('INVALID_DOCUMENT_SELECTION',400);
  if(profile.isDeleted||profile.deletedAt||profile.deletionRequestId)fail('DRIVER_UNAVAILABLE',404);
  if(!vehicles.owns(url,driverId,BUCKET))fail('DOCUMENT_UNAVAILABLE',404);
@@ -167,8 +167,12 @@ function createReviewApi({db,verifyAccessToken,liveIdentity,GetCommand,ScanComma
  }
  if(body?.decision==='APPROVED'){
  let urls=[];
- if(body.action==='REVIEW_DOCUMENT')urls=[body.documentKind==='profilePhoto'?profile.pendingProfilePhotoUrl:profile[body.documentKind+'Url']];
- if(body.action==='REVIEW')urls=[vehicles.registry(profile).items[body.vehicleId]?.registrationUrl];
+ if(body.action==='REVIEW_DOCUMENT'){
+  const current=body.documentKind==='profilePhoto'?profile.pendingProfilePhotoUrl:profile[body.documentKind+'Url'];
+  const proposal=profile.pendingPersonalDocuments?.[body.documentKind]?.url;
+  urls=[proposal&&body.expectedDocumentUrl===proposal?proposal:current];
+ }
+ if(body.action==='REVIEW'){const vehicle=vehicles.registry(profile).items[body.vehicleId];const proposal=vehicle?.pendingRenewal?.url;urls=[proposal&&body.expectedDocumentUrl===proposal?proposal:vehicle?.registrationUrl];}
  if(body.action==='REVIEW_ACCOUNT'){
  const rows=[];let cursor;
  do{const p=await db.send(new ScanCommand({TableName:REGIONS,ExclusiveStartKey:cursor,Limit:100}));rows.push(...p.Items||[]);cursor=p.LastEvaluatedKey;if(rows.length>10000)fail('REGIONS_UNAVAILABLE',503);}while(cursor);

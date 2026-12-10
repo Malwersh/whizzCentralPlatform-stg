@@ -4,7 +4,7 @@ import { quoteEntityIdValid, quoteHash } from './deliveryQuoteRecord';
 import { checkoutTables } from './checkoutTables';
 import { isFinancialOrderProduction } from './walletBindings';
 
-import {readBranchProductOptions,readBranchOptionSelection} from './branchProductOptions';
+import {MAX_BRANCH_OPTION_UNITS,readBranchProductOptions,readBranchOptionSelection} from './branchProductOptions';
 
 type Row = Record<string, any>;
 // The two existing manual product writers store price in IQD in this table, not order pricing's minor units.
@@ -75,6 +75,7 @@ export function createStagingOrderGoodsPricing(options: { db: Pick<DynamoDBDocum
       if(liveStock!==undefined&&(!Number.isSafeInteger(liveStock)||liveStock<0||liveStock>1000000))return fail('GOODS_PRICING_UNSUPPORTED');
       if(liveStock!==undefined&&liveStock<quantities.get(item.productId)!)return fail('GOODS_UNAVAILABLE');
       let unitPrice: Money, lineTotal: Money;
+      const optionSummary: string[] = [];
       try {
         if (typeof product.price !== 'number' || !Number.isFinite(product.price) || product.price <= 0 || product.price > 1000000000) return fail('GOODS_PRICING_UNSUPPORTED');
         // Convert decimal text exactly, with at most three decimals. No floating multiplication/rounding.
@@ -84,12 +85,23 @@ export function createStagingOrderGoodsPricing(options: { db: Pick<DynamoDBDocum
         const selected=item.selectedOptions??{};
         if(Object.keys(selected).some(id=>!groups.some(g=>g.id===id)))return fail('INVALID_GOODS_SELECTION');
         for(const group of groups){
-          const ids=selected[group.id]??[];
-          if((group.required&&ids.length===0)||ids.length>group.maxSelections)return fail('INVALID_GOODS_SELECTION');
-          for(const id of ids){
-            const option=group.options.find((o:Row)=>o.id===id);
-            if(!option||option.isAvailable!==true)return fail('GOODS_UNAVAILABLE');
-            unitPrice=addMoney(unitPrice,parseIqd(String(option.extraPrice)));
+          const ids = Object.prototype.hasOwnProperty.call(selected, group.id) ? selected[group.id] : [];
+          const distinct = new Set(ids);
+          if ((group.required && distinct.size === 0) || distinct.size > group.maxSelections) {
+            return fail('INVALID_GOODS_SELECTION');
+          }
+          const counts = new Map<string, number>();
+          for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+          for (const [id, quantity] of counts) {
+            const option = group.options.find((o: { id: string }) => o.id === id);
+            if (!option || option.isAvailable !== true) return fail('GOODS_UNAVAILABLE');
+            const allowsQuantity = option.extraUnitPrice !== undefined;
+            const maxQuantity = option.maxQuantity ?? (allowsQuantity ? MAX_BRANCH_OPTION_UNITS : 1);
+            if (quantity > maxQuantity) return fail('INVALID_GOODS_SELECTION');
+            const paid = Math.max(0, quantity - (option.includedQuantity ?? 0));
+            unitPrice = addMoney(unitPrice, multiplyMoney(parseIqd(String(option.extraUnitPrice ?? option.extraPrice)), paid, 1, 'EXACT'));
+            const label = `${group.title}: ${option.name}`;
+            optionSummary.push(allowsQuantity ? `${label} × ${quantity}` : label);
           }
         }
 
@@ -111,7 +123,7 @@ export function createStagingOrderGoodsPricing(options: { db: Pick<DynamoDBDocum
       if(publishedVersion)conditions.push({ConditionCheck:{TableName:TABLE,Key:{productId:item.productId},ConditionExpression:'businessId=:b AND isAvailable=:yes AND attribute_not_exists(deletedAt) AND (attribute_not_exists(isDeleted) OR isDeleted=:no)',ExpressionAttributeValues:{':b':branchId,':yes':true,':no':false}}});
       pinnedProducts.add(item.productId);
       }
-      lines.push({ ...item,...(item.selectedOptions?{lineId:'CONFIG#'+quoteHash({productId:item.productId,selectedOptions:item.selectedOptions})}:{}),unitPrice,lineTotal });
+      lines.push({ ...item,...(item.selectedOptions?{lineId:'CONFIG#'+quoteHash({productId:item.productId,selectedOptions:item.selectedOptions})}:{}), ...(optionSummary.length ? {optionSummary} : {}), unitPrice,lineTotal });
       if (!categories.has(product.categoryId)) {
         const categoryFields = ['categoryId', 'businessId', 'isActive', 'is_active'];
         const categoryNames = Object.fromEntries(categoryFields.map((f, i) => ['#c' + i, f]));

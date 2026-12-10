@@ -84,3 +84,51 @@ test('pending sole vehicle and multiple vehicles with no selection cannot use de
  assert.equal(f.table.drivers.vehicleRegistry.activeId,null);
  await assert.rejects(f.run('SELECT_DEFAULT'),/DEFAULT_NOT_APPLICABLE/);
 });
+
+test('reviewer can request a missing document without suspending the account', async()=>{
+ const f=fixture();await ready(f);
+ delete f.table.drivers.drivingLicenseUrl;
+ const result=await f.run('REVIEW_DOCUMENT',{documentKind:'drivingLicense',decision:'REJECTED',expectedDocumentUrl:null,reason:'ارفع إجازة السوق'},true);
+ assert.equal(result.profile.status,'APPROVED');
+ assert.equal(result.eligibility.code,'DRIVER_DOCUMENT_REVIEW_REQUIRED');
+ assert.equal(result.documents.find(x=>x.kind==='drivingLicense').review.reason,'ارفع إجازة السوق');
+ f.table.drivers.drivingLicenseUrl='s3://bucket/drivers/d/renewed';
+ await assert.rejects(f.run('REVIEW_DOCUMENT',{documentKind:'drivingLicense',decision:'REJECTED',expectedDocumentUrl:null,reason:'قرار قديم'},true),/STATE_CHANGED/);
+ await f.run('REVIEW_DOCUMENT',{documentKind:'drivingLicense',decision:'APPROVED',noExpiry:true,reason:'وثيقة بلا تاريخ انتهاء'},true);
+ assert.equal(v.eligibility(f.table.drivers,now).eligible,true);
+});
+
+test('manual document deadline preserves work until the deadline and approval restores eligibility',async()=>{
+ const f=fixture();await ready(f);
+ const old=f.table.drivers.drivingLicenseUrl;
+ await f.run('REVIEW_DOCUMENT',{documentKind:'drivingLicense',decision:'RENEW_BY',renewBy:'2026-10-26',expectedDocumentUrl:old,reason:'حدّث الإجازة'},true);
+ const deadline=Date.parse('2026-10-26T21:00:00Z');
+ const profile=f.table.drivers;
+ profile.pendingPersonalDocuments={drivingLicense:{url:'s3://bucket/drivers/d/new-license'}};
+ assert.equal(v.eligibility(profile,deadline-1).eligible,true);
+ assert.equal(v.eligibility(profile,deadline).code,'DRIVER_DOCUMENT_REVIEW_REQUIRED');
+ assert.equal(JSON.stringify(v.view(profile,now)).includes('s3://'),false);
+ await f.run('REVIEW_DOCUMENT',{documentKind:'drivingLicense',decision:'REJECTED',expectedDocumentUrl:profile.pendingPersonalDocuments.drivingLicense.url,reason:'الصورة غير واضحة'},true);
+ assert.equal(profile.drivingLicenseUrl,old);
+ assert.equal(v.eligibility(profile,deadline-1).eligible,true);
+ profile.pendingPersonalDocuments.drivingLicense={url:'s3://bucket/drivers/d/retry'};
+ await f.run('REVIEW_DOCUMENT',{documentKind:'drivingLicense',decision:'APPROVED',expectedDocumentUrl:profile.pendingPersonalDocuments.drivingLicense.url,expiryDate:'2027-01-01',reason:'تمت المراجعة'},true);
+ assert.equal(profile.drivingLicenseUrl,'s3://bucket/drivers/d/retry');
+ assert.equal(v.eligibility(profile,deadline).eligible,true);
+});
+
+test('renewing only the active vehicle paper keeps the approved paper until replacement approval',async()=>{
+ const f=fixture();await ready(f);const p=f.table.drivers;
+ const current=p.vehicleRegistry.items.legacy, before=current.registrationUrl;
+ const replacement='s3://bucket/drivers/d/vehicles/legacy/replacement';
+ f.table.live.isSearching=true;
+ const {type,plateNumber,make,model,color}=current;
+ const result=await f.run('UPDATE',{vehicle:{id:'legacy',type,plateNumber,make,model,color,registrationUrl:replacement}});
+ assert.equal(p.registrationPaperUrl,before);
+ assert.equal(result.vehicles[0].pendingRenewal.status,'PENDING_REVIEW');
+ assert.equal(JSON.stringify(result).includes('s3://'),false);
+ assert.equal(v.eligibility(p,now).eligible,true);
+ await f.run('REVIEW',{vehicleId:'legacy',decision:'APPROVED',expectedDocumentUrl:replacement,expiryDate:'2027-01-01',reason:'سنوية معتمدة'},true);
+ assert.equal(p.registrationPaperUrl,replacement);
+ assert.equal(p.vehicleRegistry.items.legacy.pendingRenewal,undefined);
+});

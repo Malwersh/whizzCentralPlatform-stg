@@ -14,15 +14,28 @@
  const M=id=>money(v(id));
  let branches=[],branchStatus='IDLE',selectedBranch='';
  const branchLabel=id=>branches.find(b=>b.id===id)?.label||id;
- async function loadBranches(){
+ async function loadBranches(force=false){
   branchStatus='LOADING';el('branch-status').textContent='جارٍ تحميل الفروع…';el('branch').disabled=true;
-  try{await window.Auth.ensureSession();const client=await window.AWSUtils.getDynamoDBClient(),rows=[];let cursor;do{const page=await client.scan({TableName:'WhizzMerchants_Businesses',ProjectionExpression:'#id,#name,#branch,#city,#regions,#deleted,#deletedAt,#request',ExpressionAttributeNames:{'#id':'businessId','#name':'businessName','#branch':'branchName','#city':'city','#regions':'regionNames','#deleted':'isDeleted','#deletedAt':'deletedAt','#request':'deletionRequestId'},...(cursor?{ExclusiveStartKey:cursor}:{})}).promise();rows.push(...(page.Items||[]));cursor=page.LastEvaluatedKey;}while(cursor);const seen=new Set();branches=rows.filter(b=>!b.isDeleted&&!b.deletedAt&&!b.deletionRequestId).map(b=>({id:b.businessId||b.id,label:[b.businessName||b.name||b.title,b.branchName||b.regionNames?.district||b.city].filter(Boolean).join(' — ')})).filter(b=>b.id&&b.label&&!seen.has(b.id)&&seen.add(b.id));branchStatus='READY';if(selectedBranch&&!branches.some(b=>b.id===selectedBranch))selectedBranch='';branchOptions();if(working)render();el('branch-status').textContent=branches.length?'اترك الاختيار على القواعد العامة لتعديل الأساس للجميع، أو اختر فرعًا لإنشاء استثناء له.':'لا توجد فروع متاحة.';}
+  try{
+   let rows;
+   if(window.loadProductionPricingOptions){
+    ({branches:rows}=await window.loadProductionPricingOptions(force));
+   }else{
+    await window.Auth.ensureSession();
+    const client=await window.AWSUtils.getDynamoDBClient();rows=[];let cursor;
+    do{const page=await client.scan({TableName:'WhizzMerchants_Businesses',ProjectionExpression:'#id,#name,#branch,#city,#regions,#deleted,#deletedAt,#request',ExpressionAttributeNames:{'#id':'businessId','#name':'businessName','#branch':'branchName','#city':'city','#regions':'regionNames','#deleted':'isDeleted','#deletedAt':'deletedAt','#request':'deletionRequestId'},...(cursor?{ExclusiveStartKey:cursor}:{})}).promise();rows.push(...(page.Items||[]));cursor=page.LastEvaluatedKey;}while(cursor);
+   }
+   const seen=new Set();
+   branches=rows.filter(b=>!b.isDeleted&&!b.deletedAt&&!b.deletionRequestId).map(b=>({id:b.businessId||b.id,label:[b.businessName||b.business_name||b.name||b.title,b.branchName||b.regionNames?.district||b.city].filter(Boolean).join(' — ')})).filter(b=>b.id&&b.label&&!seen.has(b.id)&&seen.add(b.id));
+   branchStatus='READY';if(selectedBranch&&!branches.some(b=>b.id===selectedBranch))selectedBranch='';branchOptions();if(working)render();
+   el('branch-status').textContent=branches.length?'اترك الاختيار على القواعد العامة لتعديل الأساس للجميع، أو اختر فرعًا لإنشاء استثناء له.':'لا توجد فروع متاحة.';
+  }
   catch{branches=[];branchStatus='ERROR';selectedBranch='';branchOptions();el('branch-status').textContent='تعذر تحميل الفروع. أعد المحاولة؛ لا يمكن اختيار فرع حتى نجاح التحميل.';}
  }
  function branchOptions(){const select=el('branch');select.replaceChildren();for(const b of [{id:'',label:'القواعد العامة لجميع الفروع'},...branches.filter(b=>b.id===selectedBranch||b.label.includes(el('branch-search').value.trim()))]){const option=document.createElement('option');option.value=b.id;option.textContent=b.label;select.append(option);}select.value=selectedBranch;select.disabled=branchStatus!=='READY';}
  el('branch-search').oninput=branchOptions;
  el('branch').onchange=()=>{if(busy){el('branch').value=selectedBranch;return;}selectedBranch=el('branch').value;el('rule-editor').hidden=true;editing=null;render();};
- el('branch-retry').onclick=()=>run(loadBranches);
+ el('branch-retry').onclick=()=>run(()=>loadBranches(true));
  const scopes=[['GLOBAL','عام معتمد'],['GOVERNORATE','محافظة'],['CITY','مدينة'],['ZONE','منطقة'],['MERCHANT','تاجر'],['BRANCH','فرع']];
  const crossRegionModes=[
   ['','السياسة الحالية قبل تفعيل الجوار'],

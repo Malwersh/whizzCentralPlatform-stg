@@ -105,8 +105,8 @@ test('new personal document uses the lifecycle fence without overwriting the acc
  assert.equal(response.statusCode,200);
  const [lifecycle,change]=h.calls.find(x=>x.TransactItems).TransactItems;
  assert.equal(lifecycle.ConditionCheck.TableName,'wizz-production-AccountDeletion');
- assert.equal(change.Update.ExpressionAttributeNames['#doc'],'nationalIdUrl');
- assert.equal(change.Update.UpdateExpression,'SET #doc = :url, #time = :time');
+ assert.equal(change.Update.ExpressionAttributeNames['#doc'],'pendingPersonalDocuments');
+ assert.ok(change.Update.ExpressionAttributeValues[':document'].nationalId.url.startsWith('s3://'+bucket+'/'));
 });
 
 test('renewing the active vehicle pins its new registration and waits for fresh review',async()=>{
@@ -121,7 +121,7 @@ test('renewing the active vehicle pins its new registration and waits for fresh 
  assert.equal(result.eligibility.code,'ACTIVE_VEHICLE_NOT_APPROVED');
  const ops=h.calls.find(x=>x.TransactItems).TransactItems;
  assert.ok(ops.some(x=>x.ConditionCheck?.TableName==='wizz-production-DriverLiveState'));
- assert.equal(ops.find(x=>x.Update).Update.ExpressionAttributeValues[':cregistrationPaperUrl'],replacement);
+ assert.equal(ops.find(x=>x.Update).Update.ExpressionAttributeValues[':registry'].items.vehicle.registrationUrl,replacement);
 });
 
 test('selfie replacement queues a private image without replacing the approved photo', async () => {

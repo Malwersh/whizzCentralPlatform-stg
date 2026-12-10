@@ -112,3 +112,59 @@ test('published products with discovery classifications preserve server pricing'
  const out=await setup([p]).price(selection());assert.deepEqual(out.goodsGross,m('5000'));
  await rejects(setup([{...p,salePrice:100}]).price(selection()),'GOODS_PRICING_UNSUPPORTED');
 });
+
+test('restaurant summary includes size and add-on quantities for each meal', async () => {
+ const p = optionProduct();
+ p.price = 4000;
+ p.optionGroups[0].title = 'المشروبات';
+ Object.assign(p.optionGroups[0].options[0], {
+  name: 'بيبسي', extraPrice: 0, extraUnitPrice: 500, includedQuantity: 1
+ });
+ p.optionGroups.unshift({
+  id: 'size', title: 'الحجم', required: true, maxSelections: 1,
+  options: [
+   {id: 'small', name: 'صغير', extraPrice: 0, isAvailable: true},
+   {id: 'large', name: 'كبير', extraPrice: 2000, isAvailable: true},
+  ],
+ });
+ const out = await setup([p]).price(selection([
+  {productId: 'p1', quantity: 2, selectedOptions: {size: ['large'], sides: ['salad', 'salad', 'salad']}},
+  {productId: 'p1', quantity: 1, selectedOptions: {size: ['small'], sides: ['salad']}},
+ ]));
+ assert.deepEqual(out.lines.map(line => line.optionSummary), [
+  ['الحجم: كبير', 'المشروبات: بيبسي × 3'],
+  ['الحجم: صغير', 'المشروبات: بيبسي × 1'],
+ ]);
+ assert.deepEqual(out.lines.map(line => line.unitPrice), [m('7000'), m('4000')]);
+ assert.deepEqual(out.lines.map(line => line.quantity), [2, 1]);
+});
+
+test('included units are free per meal and quantities above the option limit are rejected', async () => {
+ const p = optionProduct();
+ Object.assign(p.optionGroups[0].options[0], {
+  name: 'بيبسي', extraPrice: 0, extraUnitPrice: 1000, includedQuantity: 1, maxQuantity: 3
+ });
+ const reader = setup([p]);
+ const items = count => [{productId:'p1', quantity:2, selectedOptions:{sides:Array(count).fill('salad')}}];
+ const included = await reader.price(selection(items(1)));
+ assert.deepEqual(included.goodsGross, m('5000'));
+ const extra = await reader.price(selection(items(3)));
+ assert.deepEqual(extra.lines[0].unitPrice, m('4500'));
+ assert.deepEqual(extra.goodsGross, m('9000'));
+ assert.deepEqual(extra.lines[0].optionSummary, ['Sides: بيبسي × 3']);
+ assert.notEqual(included.lines[0].lineId, extra.lines[0].lineId);
+ await rejects(reader.price(selection(items(4))), 'INVALID_GOODS_SELECTION');
+});
+
+test('without a restaurant limit the customer can select eight units and pays for seven', async () => {
+ const p = optionProduct();
+ Object.assign(p.optionGroups[0].options[0], {
+  name: 'بيبسي', extraPrice: 0, extraUnitPrice: 500, includedQuantity: 1
+ });
+ const reader = setup([p]);
+ const items = count => [{productId:'p1', quantity:1, selectedOptions:{sides:Array(count).fill('salad')}}];
+ const out = await reader.price(selection(items(8)));
+ assert.deepEqual(out.goodsGross, m('6000'));
+ assert.deepEqual(out.lines[0].optionSummary, ['Sides: بيبسي × 8']);
+ await rejects(reader.price(selection(items(41))), 'INVALID_GOODS_SELECTION');
+});
