@@ -2,8 +2,43 @@
 (()=>{
 const $=id=>document.getElementById(id), base='https://44rmfvjxp8.execute-api.us-east-1.amazonaws.com/production/wallet/funding/admin/';
 let generation=0,selection=0,walletCursor=null,transactionCursor=null,walletId=null;
-const money=n=>Number.isFinite(n)?new Intl.NumberFormat('ar-IQ').format(n)+' د.ع':'غير متاح';
+const money=n=>{const v=typeof n==='string'&&n.trim()!==''?Number(n):n;return Number.isFinite(v)?new Intl.NumberFormat('ar-IQ').format(v)+' د.ع':'غير متاح';};
+const topupAmount=t=>t?.amountIQD??t?.amount??t?.requestedAmount;
 const types={DRIVER:'سائق',CUSTOMER:'زبون',MERCHANT:'متجر',PLATFORM:'المنصة'};
+const topupMethods={MANUAL_VERIFICATION:'تحويل يدوي (وصل)',ZAINCASH:'زين كاش',QI_CARD:'كي كارد',CASH:'نقدي'};
+let driverDirectoryPromise=null;
+const driverDirectory=new Map();
+function ownerIdFromWallet(wid){const m=typeof wid==='string'&&wid.match(/^WALLET#(?:DRIVER|CUSTOMER|MERCHANT)#(.+)$/);return m?m[1]:'';}
+async function ensureDriverDirectory(){
+ if(driverDirectoryPromise)return driverDirectoryPromise;
+ driverDirectoryPromise=(async()=>{
+  try{
+   await window.Auth.ensureSession();
+   const token=window.Auth.getToken('accessToken');
+   let cursor=null;
+   for(let page=0;page<4;page++){
+    const r=await fetch('/staff/drivers'+(cursor?'?cursor='+encodeURIComponent(cursor):''),{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+    if(!r.ok)break;
+    const data=await r.json();
+    for(const item of data.items||[]){
+     if(item.driverId)driverDirectory.set(item.driverId,{name:item.name||'',phone:item.phone||'',region:item.region||item.governorate||''});
+    }
+    cursor=data.nextCursor||null;
+    if(!cursor)break;
+   }
+  }catch(_){/* Directory lookup is optional enrichment */}
+ })();
+ return driverDirectoryPromise;
+}
+function topupOwnerInfo(t){
+ const role=types[t.createdByRole]||types[t.ownerType]||'سائق';
+ const id=t.driverId||t.createdById||ownerIdFromWallet(t.walletId);
+ const dir=id?driverDirectory.get(id):null;
+ const name=t.driverName||t.ownerName||dir?.name||'';
+ const phone=t.driverPhone||t.ownerPhone||dir?.phone||'';
+ const region=dir?.region||'';
+ return {role,id,name,phone,region};
+}
 let topupGeneration=0,topupCursor=null,topupBusy=false;
 const topupStates={PENDING:'بانتظار المراجعة',APPROVED:'معتمد',POSTED:'تم الشحن',REJECTED:'مرفوض',CANCELED:'ملغى'};
 async function topups(append=false){
@@ -13,19 +48,69 @@ async function topups(append=false){
  $('topup-message').textContent='جارٍ تحميل طلبات الشحن…';
  if(!append){topupCursor=null;$('topups').replaceChildren();}
  try{
-  const d=await read('../../topup/requests',{status,cursor:append?topupCursor:null});
+  const [d]=await Promise.all([read('../../topup/requests',{status,cursor:append?topupCursor:null}),ensureDriverDirectory()]);
   if(version!==topupGeneration)return;
   for(const t of d.requests||[]){
+   const owner=topupOwnerInfo(t);
+   const amount=topupAmount(t);
    const row=node('article','');row.className='driver-card';
-   row.append(node('h3',topupStates[t.status]||'حالة غير معروفة'),node('strong',money(t.amountIQD)));
-   const date=new Date(t.createdAt);if(!isNaN(date))row.append(node('p',date.toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'})));
-   const details=node('details','');details.append(node('summary','مراجع طلب الشحن'));
-   for(const [label,value] of [['الطلب',t.topupId],['المحفظة',t.walletId],['مرجع التحويل',t.transferReference]])if(value)details.append(node('p',label+': '+value));
-   row.append(details);
-   if(/^receipts\/[a-zA-Z0-9-]+\/[a-f0-9-]+\.(jpg|png)$/.test(t.evidenceRef||'')){
-    const button=node('button','عرض الوصل');button.type='button';button.onclick=()=>previewReceipt(t.evidenceRef);row.append(button);
+   row.style.cssText='display:flex;flex-direction:column;gap:10px;padding:18px;border:1px solid #dce3ef;border-radius:16px;background:#fff;margin-bottom:12px;';
+
+   const header=document.createElement('div');
+   header.style.cssText='display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;border-bottom:1px solid #eef2f7;padding-bottom:10px;';
+   const titleBox=document.createElement('div');
+   const whoTitle=owner.name?`${owner.role}: ${owner.name}`:`طلب شحن (${owner.role})`;
+   const h3=node('h3',whoTitle);h3.style.margin='0';
+   titleBox.append(h3);
+   if(owner.phone||owner.region){
+    const sub=node('p',[owner.phone,owner.region].filter(Boolean).join(' · '));
+    sub.style.cssText='margin:4px 0 0;color:#475569;font-size:0.95rem;';
+    titleBox.append(sub);
    }
-   if(t.status==='PENDING')for(const [action,label] of [['approve','اعتماد الشحن'],['reject','رفض الطلب']]){const b=node('button',label);b.type='button';b.onclick=()=>reviewTopup(t,action);row.append(b);}
+   const badge=node('span',topupStates[t.status]||'حالة غير معروفة');badge.className='status';
+   header.append(titleBox,badge);
+   row.append(header);
+
+   const amountBox=document.createElement('div');
+   amountBox.style.cssText='background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;';
+   const amtLabel=node('span','المبلغ المطلوب شحنه');amtLabel.style.color='#475569';
+   const amtVal=node('strong',money(amount));amtVal.style.cssText='font-size:1.25rem;color:#00296b;';
+   amountBox.append(amtLabel,amtVal);
+   row.append(amountBox);
+
+   const infoGrid=document.createElement('div');
+   infoGrid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px 16px;font-size:0.95rem;';
+   const date=new Date(t.createdAt);
+   const formattedDate=!isNaN(date)?date.toLocaleString('ar-IQ',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Baghdad'}):'—';
+   const receiver=t.fundingSnapshot?[t.fundingSnapshot.name,t.fundingSnapshot.phone].filter(Boolean).join(' · '):'';
+   const rowsInfo=[
+    ['مرجع التحويل',t.transferReference||'غير مذكور'],
+    ['طريقة التحويل',topupMethods[t.method]||t.method||'تحويل يدوي'],
+    ['تاريخ الطلب',formattedDate],
+    ...(receiver?[['المستلم (حساب الشركة)',receiver]]:[]),
+    ...(t.approvalNote?[['ملاحظة الاعتماد',t.approvalNote]]:[]),
+    ...(t.rejectionReason?[['سبب الرفض',t.rejectionReason]]:[]),
+   ];
+   for(const [lbl,val] of rowsInfo){
+    const p=document.createElement('p');p.style.margin='0';
+    const strong=node('strong',lbl+': ');strong.style.color='#334155';
+    p.append(strong,document.createTextNode(String(val)));
+    infoGrid.append(p);
+   }
+   row.append(infoGrid);
+
+   const actions=document.createElement('div');
+   actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;padding-top:6px;';
+   if(/^receipts\/[a-zA-Z0-9-]+\/[a-f0-9-]+\.(jpg|png)$/.test(t.evidenceRef||'')){
+    const button=node('button','عرض الوصل');button.type='button';button.onclick=()=>previewReceipt(t.evidenceRef);actions.append(button);
+   }
+   if(t.status==='PENDING')for(const [action,label] of [['approve','اعتماد الشحن'],['reject','رفض الطلب']]){const b=node('button',label);b.type='button';b.onclick=()=>reviewTopup(t,action);actions.append(b);}
+   if(actions.childElementCount)row.append(actions);
+
+   const details=node('details','');details.style.cssText='font-size:0.85rem;color:#64748b;margin-top:4px;';
+   details.append(node('summary','مراجع النظام (للتدقيق)'));
+   for(const [label,value] of [['رقم الطلب',t.topupId],['معرّف المحفظة',t.walletId],['معرّف الحساب',owner.id]])if(value)details.append(node('p',label+': '+value));
+   row.append(details);
    $('topups').append(row);
   }
   topupCursor=d.cursor||null;$('topup-more').hidden=!topupCursor;
@@ -35,6 +120,7 @@ async function topups(append=false){
 }
 function reviewTopup(t,action){
  const approve=action==='approve',dialog=document.createElement('dialog');
+ const owner=topupOwnerInfo(t),amount=topupAmount(t);
  dialog.dir='rtl';dialog.style.cssText='width:min(90vw,560px);border:1px solid #dce3ef;border-radius:24px;padding:24px;color:#062b68';
  const input=document.createElement('textarea'),result=node('p',''),confirm=node('button',approve?'تأكيد الاعتماد':'تأكيد الرفض'),cancel=node('button','رجوع');
  input.maxLength=1000;input.rows=3;input.placeholder=approve?'ملاحظة المراجعة (اختياري)':'سبب الرفض (مطلوب)';input.setAttribute('aria-label',input.placeholder);
@@ -50,7 +136,8 @@ function reviewTopup(t,action){
   }catch(e){result.textContent=e.name==='AbortError'?'تأخر الاتصال. أغلق النافذة وراجع حالة الطلب قبل المحاولة.':e.message;await topups();}
   finally{clearTimeout(timer);busy=false;cancel.disabled=false;}
  };
- dialog.append(node('h2',approve?'اعتماد الشحن':'رفض طلب الشحن'),node('p',approve?'سيُضاف '+money(t.amountIQD)+' إلى المحفظة. تحقق من وصول التحويل ومطابقة الوصل أولًا.':'لن يضاف أي رصيد لهذا الطلب.'),input,result,confirm,cancel);document.body.append(dialog);dialog.showModal();
+ const who=owner.name?`${owner.role} (${owner.name})`:owner.role;
+ dialog.append(node('h2',approve?'اعتماد الشحن':'رفض طلب الشحن'),node('p',approve?`سيُضاف ${money(amount)} إلى محفظة ${who}. تحقق من وصول التحويل ومطابقة الوصل أولًا.`:`لن يضاف أي رصيد لطلب ${who}.`),input,result,confirm,cancel);document.body.append(dialog);dialog.showModal();
 }
 let receiptVersion=0;
 const receiptDialog=document.createElement('dialog');
@@ -95,9 +182,9 @@ async function transactions(append=false){
 async function wallets(append=false){
  const version=++generation;$('more').hidden=true;$('refresh').disabled=true;$('message').textContent='جارٍ تحميل المحافظ…';
  if(!append){selection++;$('detail').hidden=true;$('wallets').replaceChildren();}
- try{const d=await read('wallets',{cursor:append?walletCursor:null});if(version!==generation)return;
- for(const w of d.wallets||[]){const row=node('article','');row.className='driver-card';row.append(node('h3',types[w.ownerType]||'محفظة'),node('p','المتاح: '+money(w.availableBalance)),node('p','المحجوز: '+money(w.lockedBalance)));const ref=node('details','');ref.append(node('summary','مرجع المحفظة'),node('p',w.walletId));row.append(ref);
- if(/^WALLET#(DRIVER#[a-f0-9-]{36}|PLATFORM)$/.test(w.walletId)){const b=node('button','عرض الحركات');b.onclick=()=>{walletId=w.walletId;$('selected').textContent=types[w.ownerType]||'محفظة';$('detail').hidden=false;transactions();$('detail').scrollIntoView({behavior:'smooth'});};row.append(b);}else row.append(node('p','تفاصيل حركات هذا النوع لم تُربط بعد.'));
+ try{const [d]=await Promise.all([read('wallets',{cursor:append?walletCursor:null}),ensureDriverDirectory()]);if(version!==generation)return;
+ for(const w of d.wallets||[]){const wid=ownerIdFromWallet(w.walletId),drv=w.ownerType==='DRIVER'&&wid?driverDirectory.get(wid):null,heading=drv?.name?`${types[w.ownerType]||'سائق'}: ${drv.name}`:(types[w.ownerType]||'محفظة');const row=node('article','');row.className='driver-card';row.append(node('h3',heading),...(drv?.phone?[node('p','الهاتف: '+drv.phone)]:[]),node('p','المتاح: '+money(w.availableBalance)),node('p','المحجوز: '+money(w.lockedBalance)));const ref=node('details','');ref.append(node('summary','مرجع المحفظة'),node('p',w.walletId));row.append(ref);
+ if(/^WALLET#(DRIVER#[a-f0-9-]{36}|PLATFORM)$/.test(w.walletId)){const b=node('button','عرض الحركات');b.onclick=()=>{walletId=w.walletId;$('selected').textContent=heading;$('detail').hidden=false;transactions();$('detail').scrollIntoView({behavior:'smooth'});};row.append(b);}else row.append(node('p','تفاصيل حركات هذا النوع لم تُربط بعد.'));
  $('wallets').append(row);}
  walletCursor=d.nextCursor||null;$('more').hidden=!walletCursor;$('message').textContent=$('wallets').childElementCount?'الأرصدة حسب آخر قراءة؛ لا تمثل مطابقة مالية.':'لا توجد محافظ مسجلة بعد.';
  }catch(e){if(version===generation)$('message').textContent=e.name==='AbortError'?'تأخر الاتصال. أعد المحاولة.':e.message;}
