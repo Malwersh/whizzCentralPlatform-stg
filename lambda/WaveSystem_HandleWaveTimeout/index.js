@@ -26,6 +26,7 @@
 const AWS = require('aws-sdk');
 const dynamodb = new AWS.DynamoDB.DocumentClient();
 const lambda = new AWS.Lambda();
+const {recoveryReader} = require('./indexed-recovery');
 
 function requireNonEmptyEnv(name) {
   const value = process.env[name];
@@ -84,8 +85,8 @@ exports.handler = async (event, context) => {
     const now = new Date().toISOString();
     
     // Step 1: جلب العروض المنتهية + الطلبات العالقة
-    const expiredOffers = await getExpiredOffers();
-    const stuckOrders = await getStuckOrders();
+    const expiredOffers = await getExpiredOffers(recoveryReader({db:dynamodb, scan:scanAll, source:'offer'}));
+    const stuckOrders = await getStuckOrders(recoveryReader({db:dynamodb, scan:scanAll}));
     
     console.log(`📋 Found ${expiredOffers.length} expired offer(s)`);
     console.log(`📋 Found ${stuckOrders.length} stuck order(s) (empty waves)`);
@@ -151,13 +152,13 @@ exports.handler = async (event, context) => {
 // =====================================
 // جلب العروض المنتهية
 // =====================================
-async function getExpiredOffers() {
+async function getExpiredOffers(readCandidates = scanAll) {
   console.log('🔍 Scanning for expired pending offers...');
   
   const now = new Date().toISOString();
   
   // Scan WaveOffers للعروض المعلقة
-  const result = await scanAll({
+  const result = await readCandidates({
     TableName: WAVE_OFFERS_TABLE,
     FilterExpression: '(responseStatus = :pending OR responseStatus = :financial) AND expiresAt < :now',
     ExpressionAttributeValues: {
@@ -173,14 +174,14 @@ async function getExpiredOffers() {
 // =====================================
 // جلب الطلبات العالقة (waves فارغة)
 // =====================================
-async function getStuckOrders() {
-  console.log('🔍 Scanning for stuck orders (empty waves)...');
+async function getStuckOrders(readCandidates = scanAll) {
+  console.log('🔍 Checking for stuck orders (empty waves)...');
   
   const now = new Date();
   const cutoffTime = new Date(now.getTime() - 90000); // 90 ثانية
   
   // Scan DispatchJobs للطلبات في حالة searching
-  const result = await scanAll({
+  const result = await readCandidates({
     TableName: DISPATCH_JOBS_TABLE,
     FilterExpression: '#status = :searching AND #sk = :metadata AND (attribute_exists(dispatchCycle) OR (financialDispatch = :financial AND attribute_exists(financialRedispatch)) OR (financialDispatch = :financial AND (financialWaveDeadline <= :now OR expiresAt <= :now)) OR (updatedAt < :cutoff AND (currentWaveNumber < maxWaves OR financialDispatch = :financial)))',
     ExpressionAttributeNames: {

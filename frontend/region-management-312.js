@@ -681,6 +681,46 @@ class App{
    }
   };
  }
+ addMapReferenceTools(e){
+  const map=e.map, tools=node('div',undefined,'region-map-reference region-editor-controls');
+  const label=node('label',undefined,'region-map-coordinates');
+  const coordinates=node('input');
+  coordinates.type='text';
+  coordinates.dir='ltr';
+  coordinates.placeholder='31.930781, 44.450838';
+  label.append(node('span','خط العرض، خط الطول'),coordinates);
+  const status=node('span',undefined,'region-warning');
+  status.setAttribute('role','status');
+  let reference;
+  const locate=()=>{
+   const parts=coordinates.value.trim().split(/[,،]/).map(part=>part.trim()
+    .replace(/[٠-٩۰-۹]/g,d=>String(d.charCodeAt(0)-(d<='٩'?0x660:0x6f0)))
+    .replace(/٫/g,'.'));
+   const [lat,lng]=parts.map(Number);
+   if(parts.length!==2||parts.some(part=>part==='')||!Number.isFinite(lat)||
+      !Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180){
+    status.textContent='أدخل خط العرض ثم خط الطول، وبينهما فاصلة.';
+    coordinates.focus();
+    return;
+   }
+   status.textContent='تم تحديد النقطة على الخريطة.';
+   reference?.remove();
+   reference=L.circleMarker([lat,lng],{radius:7,color:'#fff',weight:2,
+    fillColor:'#c23239',fillOpacity:1,interactive:false}).addTo(map);
+   map.setView([lat,lng],19);
+  };
+  coordinates.addEventListener('keydown',event=>{
+   if(event.key==='Enter'){event.preventDefault();locate();}
+  });
+  const details=button('المعالم في Google Maps',()=>{
+   const point=reference?.getLatLng()||map.getCenter();
+   const url=new URL('https://www.google.com/maps/search/');
+   url.search=new URLSearchParams({api:'1',query:point.lat+','+point.lng});
+   window.open(url.href,'_blank','noopener,noreferrer');
+  });
+  tools.append(label,button('فحص',locate),details,status);
+  map.getContainer().before(tools);
+ }
  initEditorMap(){
   const e=this.editor;
   if(!e||!window.L||!L.Draw){if(e){e.status.textContent='تعذر تحميل أدوات الخريطة. أعد فتح الصفحة.';e.saveHint.textContent=e.status.textContent;}return;}
@@ -698,7 +738,11 @@ class App{
    L.DomEvent.disableClickPropagation(panel);
    L.DomEvent.disableScrollPropagation(panel);
   }
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors',maxZoom:19}).addTo(e.map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+   attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+   maxNativeZoom:19,maxZoom:21
+  }).addTo(e.map);
+  this.addMapReferenceTools(e);
   e.context=L.featureGroup().addTo(e.map);
   e.drawn=L.featureGroup().addTo(e.map);
   e.boundaryLines=L.featureGroup().addTo(e.map);
@@ -813,7 +857,7 @@ class App{
   }
   this.updateBoundaryFollow(e);
  }
- renderEditorGeometry(){const e=this.editor;if(!e?.drawn)return;e.drawn.clearLayers();if(e.region.geometry)try{for(const geometry of (e.region.geometry.type==='MultiPolygon'?e.region.geometry.coordinates.map(coordinates=>({type:'Polygon',coordinates})):[e.region.geometry]))L.geoJSON(geometry,{style:{color:'#00296b',weight:3,fillOpacity:.12},onEachFeature:(_,layer)=>{if(layer instanceof L.Polygon)e.drawn.addLayer(layer);else layer.eachLayer?.(p=>e.drawn.addLayer(p));}});e.map.fitBounds(e.drawn.getBounds(),{padding:[24,24],maxZoom:15});}catch{}else{const parent=this.prospective().find(r=>r.regionId===e.fields.parent_id.value);if(parent?.geometry)try{e.map.fitBounds(L.geoJSON(parent.geometry).getBounds(),{padding:[20,20],maxZoom:12});}catch{}}}
+ renderEditorGeometry(){const e=this.editor;if(!e?.drawn)return;e.drawn.clearLayers();if(e.region.geometry)try{for(const geometry of (e.region.geometry.type==='MultiPolygon'?e.region.geometry.coordinates.map(coordinates=>({type:'Polygon',coordinates})):[e.region.geometry]))L.geoJSON(geometry,{style:{color:'#00296b',weight:3,fillOpacity:.06},onEachFeature:(_,layer)=>{if(layer instanceof L.Polygon)e.drawn.addLayer(layer);else layer.eachLayer?.(p=>e.drawn.addLayer(p));}});e.map.fitBounds(e.drawn.getBounds(),{padding:[24,24],maxZoom:15});}catch{}else{const parent=this.prospective().find(r=>r.regionId===e.fields.parent_id.value);if(parent?.geometry)try{e.map.fitBounds(L.geoJSON(parent.geometry).getBounds(),{padding:[20,20],maxZoom:12});}catch{}}}
  async importGeometry(file){if(!file)return;try{if(file.size>250000)throw Error('ملف الحدود كبير جدًا.');const raw=JSON.parse(await file.text());let geometry=raw.type==='Feature'?raw.geometry:raw;if(raw.type==='FeatureCollection'){const polygons=[];for(const f of raw.features){if(f.geometry.type==='Polygon')polygons.push(f.geometry.coordinates);else if(f.geometry.type==='MultiPolygon')polygons.push(...f.geometry.coordinates);else throw Error('الملف يحتوي أشكالًا غير مضلعات.');}geometry=polygons.length===1?{type:'Polygon',coordinates:polygons[0]}:{type:'MultiPolygon',coordinates:polygons};}this.editor.region.geometry={type:geometry.type,coordinates:geometry.coordinates};this.renderEditorGeometry();this.checkEditor();}catch(e){if(this.editor)this.editor.status.textContent=e.message;}}
  async saveEditor(){
   const e=this.editor;

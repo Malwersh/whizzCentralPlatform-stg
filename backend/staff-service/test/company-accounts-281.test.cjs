@@ -13,6 +13,19 @@ test('damaged or missing sources show explicit review requirement',()=>{const d=
 test('legacy net contribution is balanced and disclosed, not recast as gross revenue',()=>{const d=sample();d.holds.push({kind:'COD_COMPLETION_JOURNAL',orderId:'old',operationId:'old1',outcome:'COMPLETED',sk:'FINANCIAL_OUTCOME',createdAt:at,allocation:{customerTotal:m(9500),driverWalletHold:m(7500),merchantPayable:m(6300),driverWalletCreditTotal:m(0),platformNetContribution:m(1200)},receipt:{cashCollectedAmount:9500}});const r=E.report(d,q,now);assert.equal(r.coverage.legacyNetOnly,1);assert.equal(r.summary.netMinor,750000);assert.equal(r.stats.completed,2);});
 test('source digest stable across read time and scan order; amount changes invalidate',()=>{const d=sample();d.wallets=[{walletId:'d',sk:'META',ownerType:'DRIVER',availableBalance:3,lockedBalance:0},{walletId:'m',sk:'META',ownerType:'MERCHANT',availableBalance:1,lockedBalance:0}];const first=E.report(d,q,now).sourceDigest;d.wallets.reverse();assert.equal(E.report(d,q,now+1000).sourceDigest,first);d.wallets[0].availableBalance=2;assert.notEqual(E.report(d,q,now+1000).sourceDigest,first);});
 test('unclassified account never quietly becomes profit',()=>{const d=sample();d.platform.push({kind:'CASHBOX_LEDGER_ENTRY',journalId:'x',at,lines:[{account:'UNREVIEWED',side:'CREDIT',amountIqd:100},{account:'CASHBOX_ASSET',side:'DEBIT',amountIqd:100}]});const r=E.report(d,q,now);assert.equal(r.summary.netMinor,-450000);assert(r.issues.some(i=>i.code==='UNCLASSIFIED_ACCOUNT:UNREVIEWED'));});
+test('dispatch recovery bonus counts as a company expense in every section of the statement',()=>{
+ const data={platform:[{kind:'FULL_CASH_ACCOUNTING_JOURNAL',status:'POSTED',orderId:'o1',operationId:'f1',postingDigest:'j1',createdAt:at,lines:[
+  line('DRIVER_PREPAID_COLLATERAL','DEBIT',6000),line('DISPATCH_RECOVERY_BONUS_EXPENSE','DEBIT',750),
+  line('MERCHANT_PAYABLE','CREDIT',4380),line('MERCHANT_COMMISSION_REVENUE','CREDIT',1620),line('SERVICE_FEE_REVENUE','CREDIT',750),
+ ]}],holds:[{...sample().holds[0],allocation:{customerTotal:m(9500)},receipt:{cashCollectedAmount:9500}}],wallets:[],documents:[]};
+ const report=E.report(data,q,now);
+ assert.deepEqual(report.issues,[]);
+ assert.equal(report.coverage.status,'SUPPORTED_SOURCES_COMPLETE');
+ assert.equal(report.accounts.find(a=>a.account==='DISPATCH_RECOVERY_BONUS_EXPENSE').type,'EXPENSE');
+ assert.deepEqual(report.summary,{revenueMinor:2370000,expenseMinor:750000,netMinor:1620000,journalCount:1,debitMinor:6750000,creditMinor:6750000});
+ assert.equal(report.daily[0].expenseMinor,750000);
+ assert.equal(report.orders[0].netMinor,1620000);
+});
 for(const v of [null,'3',NaN,Infinity,1.1,{currency:'USD',scale:1000,moneySchemaVersion:1,minorAmount:1},{currency:'IQD',scale:100,moneySchemaVersion:1,minorAmount:1}])test('reject unsafe money '+String(v),()=>assert.throws(()=>E.minor(v),/COMPANY_MONEY_INVALID/));
 const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222',D='33333333-3333-4333-8333-333333333333';
 function setup(){const rows=new Map(),writes=[],scans=[];const people={[A]:{employeeId:A,status:'ACTIVE',scope:{allRegions:true},version:1,approvalLimit:1000000,roles:['finance_operator']},[B]:{employeeId:B,status:'ACTIVE',scope:{allRegions:true},version:1,approvalLimit:1000000,roles:['finance_approver']}};
@@ -32,3 +45,15 @@ test('historical net has no invented invoice cost: malformed legacy allocation i
 test('unsafe sums never quietly round',()=>assert.throws(()=>E.add(Number.MAX_SAFE_INTEGER,1),/COMPANY_MONEY_OVERFLOW/));
 test('opening company debts do not invent period income or expense',async()=>{const f=setup();for(const [type,id]of [['OPENING_PAYABLE',D],['OPENING_RECEIVABLE','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']]){await R.route(f.c,f.people[A],'POST',R.PATH,{...proposal,type,requestId:id,reference:type});await R.route(f.c,f.people[B],'POST',R.PATH,{action:'APPROVE_DOCUMENT',documentId:id,reason:'مطابقة رصيد افتتاحي موثق'});}const docs=[...f.rows.values()].filter(r=>r.kind==='COMPANY_ACCOUNTING_DOCUMENT'),r=E.report({platform:[],holds:[],wallets:[],documents:docs},q,now);assert.equal(r.summary.revenueMinor,0);assert.equal(r.summary.expenseMinor,0);assert.equal(r.accounts.find(a=>a.account==='COMPANY_PAYABLE').closingMinor,-25000000);assert.equal(r.accounts.find(a=>a.account==='COMPANY_RECEIVABLE').closingMinor,25000000);});
 test('actual scan projection retains correction credit and exposes unpaid credit separately from debt',async()=>{const pos={pk:'MERCHANT_CORRECTIONS#b',sk:'POSITION',kind:'MERCHANT_CORRECTION_POSITION',branchId:'b',creditIqd:7000,creditPaidIqd:2000,debtIqd:3000,debtRecoveredIqd:1000,creditReservedIqd:0,debtReservedIqd:0};const data=await R.data({table:'staff',db:{send:async command=>{const q=command.input;if(q.TableName!=='staging-MerchantPlatform')return {Items:[]};const selected=Object.values(q.ExpressionAttributeNames);return {Items:[Object.fromEntries(Object.entries(pos).filter(([k])=>selected.includes(k)))]};}}});const report=E.report(data,q,now);assert.equal(report.current.merchantCorrectionPositions[0].creditMinor,5000000);assert.equal(report.current.merchantCorrectionPositions[0].debtMinor,2000000);assert.equal(report.summary.revenueMinor,0);});
+
+test('production accounting sources are isolated and scan projections have unique attributes',()=>{
+ const {sourceTables,fields}=require('../company-accounts');
+ const sources=sourceTables({environment:'production',table:'wizz-production-PlatformStaff'});
+ assert.deepEqual(sources,{
+  platform:'wizz-production-MerchantPlatform',holds:'wizz-production-Holds',
+  wallets:'wizz-production-Wallets',orders:'wizz-production-Orders',
+ });
+ assert.throws(()=>sourceTables({environment:'production',table:'staging-PlatformStaff'}),/COMPANY_PRODUCTION_BINDINGS_REQUIRED/);
+ assert.throws(()=>sourceTables({environment:'staging',table:'wizz-production-PlatformStaff'}),/COMPANY_ENVIRONMENT_INVALID/);
+ assert.equal(new Set(fields).size,fields.length);
+});

@@ -42,6 +42,8 @@ export function createStagingDeliveryPricingContext(options: {
   pointPreview?: {point: Point; regionId: string};
   /** Catalog requires an explicitly enabled rule for delivery across a region boundary. */
   catalogPreview?: boolean;
+  /** Authenticated storefront reads can show estimates while orders are paused. */
+  storefrontPreview?: boolean;
 }) {
   const { db, authenticateCustomer, router } = options;
   const now = options.now ?? Date.now;
@@ -66,18 +68,21 @@ export function createStagingDeliveryPricingContext(options: {
     } catch { return fail('CUSTOMER_UNAVAILABLE'); }
   }
   async function read(userId: string, branchId: string, addressId: string, needPricing: boolean) {
+    const informational = options.pointPreview !== undefined || options.storefrontPreview === true;
     const [branch, address, policy] = await Promise.all([
       get(tables.branches, { businessId: branchId }, ['businessId', 'branchId', 'ownerId', 'cognitoUserId', 'organizationId',
         'latitude', 'longitude', 'address.latitude', 'address.longitude', 'regionId', 'regionPath', 'status', 'isActive',
         'onboardingSchemaVersion', 'onboardingComplete', 'acceptingOrders', 'platformSuspended', 'ordersBlocked',
-        'deletionRequestId', 'version', 'updatedAt', 'orderReceptionSettings', 'minimum_order']),
+        'deletionRequestId', 'isDeleted', 'deletedAt', 'version', 'updatedAt', 'orderReceptionSettings', 'minimum_order']),
       options.pointPreview ? Promise.resolve({addressId:'POINT_PREVIEW',userId:'POINT_PREVIEW',regionId:options.pointPreview.regionId,...location(options.pointPreview.point)}) : get(tables.addresses, { addressId }, ['addressId', 'userId', 'latitude', 'longitude', 'regionId', 'deletionRequestId', 'updatedAt', 'version']),
       needPricing ? get(tables.policy, { pk: 'OPERATIONAL_SETTINGS#DELIVERY_PRICING', sk: 'CURRENT' }, ['pk', 'sk', 'version', 'values']) : undefined
     ]);
     if (!branch || branch.businessId !== branchId || (branch.branchId !== undefined && branch.branchId !== branchId) ||
         !id(branch.ownerId) || branch.cognitoUserId !== branch.ownerId || has(branch, 'deletionRequestId') ||
         !['approved', 'active'].includes(branch.status) || branch.isActive !== true ||
-        (has(branch, 'onboardingSchemaVersion') && (branch.onboardingComplete !== true || branch.acceptingOrders !== true)) ||
+        (has(branch, 'onboardingSchemaVersion') &&
+          (branch.onboardingComplete !== true || (!informational && branch.acceptingOrders !== true))) ||
+        (informational && (branch.isDeleted === true || branch.deletedAt != null)) ||
         (has(branch, 'platformSuspended') && branch.platformSuspended !== false) ||
         (has(branch, 'ordersBlocked') && branch.ordersBlocked !== false)) return fail('BRANCH_UNAVAILABLE');
     if (!address || address.addressId !== addressId || address.userId !== userId || has(address, 'deletionRequestId')) return fail('ADDRESS_UNAVAILABLE');

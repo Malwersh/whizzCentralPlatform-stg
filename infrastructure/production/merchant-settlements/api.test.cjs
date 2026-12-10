@@ -194,6 +194,33 @@ test('production cashbook staff can approve their own opening and receipt within
   assert.equal((await account()).balance.balanceIqd, 1200);
 });
 
+test('bootstrap cashbook limit allows the configured opening but rejects amounts above it', async () => {
+  const variable='BOOTSTRAP_COMPANY_CASHBOX_APPROVAL_LIMIT_IQD';
+  const previous=process.env[variable];
+  process.env[variable]='1000000';
+  try {
+    const f=fixture({roles:['bootstrap_admin'],approvalLimit:0});
+    const branchId='COMPANY_CASHBOOK', code='CASH-TEST';
+    const post=(action,fields)=>f.staff(event(paths.staff,staffHeaders,{
+      action,branchId,code,...fields,requestId:randomUUID(),
+    },'POST'));
+    const created=await post('CREATE_CASHBOX',{name:'صندوق الاختبار',location:'النجف',
+      reason:'تهيئة صندوق الاختبار',custodianEmployeeId:employeeId,status:'ACTIVE'});
+    assert.equal(created.statusCode,200,created.body);
+    for(const amountIqd of [1000001,1000000]){
+      const r=await post('REQUEST_CASH_OPERATION',{type:'OPENING',amountIqd,
+        counterparty:'الشركة',reason:'محضر افتتاح الصندوق',reference:'OPEN-'+amountIqd,custodianEmployeeId:employeeId});
+      assert.equal(r.statusCode,200,r.body);
+      const {operation}=JSON.parse(r.body);
+      const decision=await post('POST_CASH_OPERATION',{operationId:operation.operationId,
+        version:operation.version,confirmedPhysicalOperation:true});
+      assert.equal(decision.statusCode,amountIqd>1000000?403:200,decision.body);
+    }
+  } finally {
+    if(previous===undefined)delete process.env[variable];else process.env[variable]=previous;
+  }
+});
+
 test('production table names are resolved before atomic ownership guards are merged', async () => {
   const calls = [];
   const db = productionDb({send: command => {calls.push(command);}}, cashAccountingDeduplicate);

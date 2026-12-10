@@ -15,6 +15,7 @@ def build(include_performance=True):
  {'Effect':'Allow','Action':['dynamodb:GetItem','dynamodb:ConditionCheckItem'],'Resource':table('PlatformStaff'),'Condition':{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['EMPLOYEE#*']}}},
  {'Effect':'Allow','Action':['dynamodb:PutItem'],'Resource':table('PlatformStaff'),'Condition':{'ForAllValues:StringEquals':{'dynamodb:LeadingKeys':['AUDIT']}}},
  {'Effect':'Allow','Action':['dynamodb:ConditionCheckItem'],'Resource':table('AccountDeletion'),'Condition':{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['ACCOUNT_LIFECYCLE#DRIVER#*']}}},
+ {'Effect':'Allow','Action':['dynamodb:PutItem'],'Resource':table('WalletNotifications'),'Condition':{'ForAllValues:StringLike':{'dynamodb:LeadingKeys':['DRIVER_INBOX#*']}}},
  {'Effect':'Allow','Action':['cognito-idp:AdminGetUser'],'Resource':pool},
  {'Effect':'Allow','Action':['s3:GetObject','s3:GetObjectVersion'],'Resource':sub('arn:${AWS::Partition}:s3:::wizz-production-driver-documents-746727375268-us-east-1/drivers/*')}]
  if include_performance:

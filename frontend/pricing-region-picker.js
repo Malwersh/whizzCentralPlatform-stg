@@ -6,7 +6,11 @@
  const active=v=>v===true||v===1||v==='true'||v==='1';
  async function regions(force=false){
   if(pending)return pending;if(cached&&!force)return cached;
-  pending=(async()=>{await window.Auth.ensureSession();const [base,derived]=await Promise.all([window.AWSUtils.scanAll('WizzCentral_Regions'),window.AWSUtils.scanAll('WizzCentral_RegionsDerived_staging')]);
+  pending=(async()=>{
+   await window.Auth.ensureSession();
+   const [base,derived]=window.loadProductionPricingOptions
+    ? await window.loadProductionPricingOptions(force).then(data=>[data.regions,data.derived])
+    : await Promise.all([window.AWSUtils.scanAll('WizzCentral_Regions'),window.AWSUtils.scanAll('WizzCentral_RegionsDerived_staging')]);
    const extra=new Map(derived.map(r=>[id(r),r]));const rows=base.map(r=>({...r,...extra.get(id(r))}));const lookup=new Map(rows.map(r=>[id(r),r]));
    const name=r=>r.name_ar||r.name||r.name_en||'منطقة دون اسم';
    cached=rows.filter(r=>id(r)&&Number(r.level)>=3).map(r=>{const parts=[name(r)],seen=new Set([id(r)]);let parent=lookup.get(r.parent_id);while(parent&&!seen.has(id(parent))){seen.add(id(parent));parts.unshift(name(parent));parent=lookup.get(parent.parent_id);}

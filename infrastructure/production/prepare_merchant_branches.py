@@ -36,6 +36,8 @@ def build():
     statements.append({'Effect':'Allow','Action':['dynamodb:Query'],'Resource':table('Merchants/index/ownerId-index')})
     # Lambda uses its execution identity, so subject authorization is enforced by authenticated code.
     statements.append({'Effect':'Allow','Action':['dynamodb:GetItem'],'Resource':table('Merchants')})
+    statements.append({'Effect':'Allow','Action':['geo-places:Suggest','geo-places:GetPlace'],'Resource':'*',
+                       'Condition':{'StringEquals':{'aws:RequestedRegion':'us-east-1'}}})
     methods = []
     for name, part, parent, verbs in [('Businesses','user-businesses','Auth',['GET']),('Drafts','branch-drafts','Auth',['GET','POST']),('Assets','assets','Drafts',['GET','POST']),('Config','config','Drafts',['GET']),('Submit','submit','Drafts',['POST']),('Rebase','rebase','Drafts',['POST'])]:
         r[name] = {'Type':'AWS::ApiGateway::Resource','Condition':'IsProductionAccount','Properties':{'RestApiId':{'Ref':'Api'},'ParentId':{'Ref':parent},'PathPart':part}}

@@ -26,7 +26,7 @@
     <script src="https://cdn.jsdelivr.net/npm/date-fns@2.29.3/index.min.js"></script>
     <!-- Security Utilities -->
     <script src="../assets/js/security-utils.js"></script>
-    <script src="../assets/js/rbac.js?v=20261017-ar1"></script>
+    <script src="../assets/js/rbac.js?v=20261204-sidebar"></script>
 
     <!-- Material 3 Merchants Page Styles -->
     <style>
@@ -820,7 +820,11 @@
         /* Trim duplicate badge styles to defer to merchants-table.css where possible */
         /* Keep minimal overrides only when needed */
         .status-badge { white-space: nowrap; }
-    </style>
+    .merchant-menu-categories { margin-block: 1rem; padding: 0.85rem 1rem; border: 1px solid #dce4ef; border-radius: 0.75rem; }
+    .merchant-menu-categories summary { cursor: pointer; font-weight: 700; }
+    .merchant-menu-categories form:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem; }
+    .merchant-menu-categories input { max-inline-size: 100%; }
+</style>
     <style id="merchant-transfer-review-styles">
         #merchant-transfer-queue { list-style: none; margin: 0 0 1rem; padding: 0; }
         .merchant-transfer-queue-row, .merchant-transfer-card {
@@ -848,6 +852,18 @@
         <div class="page-content">
 <details data-delivery-policies dir="rtl" style="background:white;padding:20px;margin-bottom:20px;border-radius:16px"><summary>اتفاقيات التوصيل والحملات</summary><p>اتفاقيات أسعار وتوصيل محددة المدة، وحملات ترويجية مستقلة بميزانية، تُرسل إلى مالك المتجر أو مديره للموافقة.</p></details>
 <details data-commercial-kind="AGREEMENT" dir="rtl" style="background:white;padding:20px;margin-bottom:20px;border-radius:16px"><summary>الاتفاقيات التجارية وعمولة كل تاجر</summary><p>إدارة الشروط المالية لكل فرع. تسري الاتفاقية بعد موافقة المالك على شروطها.</p></details>
+  <details id="public-menu-categories" data-staging="true" class="merchant-menu-categories">
+    <summary>أقسام المنيو العامة</summary>
+    <p>تظهر هذه الأقسام لكل المطاعم عند اختيار قسم لمنتج جديد.</p>
+    <p><a href="home-layout.html">إدارة تصنيفات البحث في واجهة الزبون</a></p>
+    <ul></ul>
+    <form hidden>
+      <label for="public-menu-category-name">اسم القسم</label>
+      <input id="public-menu-category-name" name="name" required maxlength="100" placeholder="مثل وجبات رئيسية">
+      <button type="submit" class="merchant-secondary">إضافة قسم عام</button>
+    </form>
+    <p role="status" aria-live="polite"></p>
+  </details>
             <header class="admin-section-heading"><div><h2>دليل المتاجر</h2><p>حسابات المتاجر وحالات الاعتماد واستقبال الطلبات.</p></div><a href="#merchant-management-settings">إعدادات المتاجر ↓</a></header>
             <!-- Auth and Data Status -->
             <div id="dataStatus" class="status-banner">
@@ -1274,7 +1290,8 @@
         <script src="../merchant-staff-policy.js?v=259"></script>
         <!-- Page-specific scripts -->
         <script src="../merchant-branch-view.js?v=20261017-branch-view"></script>
-<script src="../merchants.js?v=20261025-timeout1"></script>
+<script src="../merchants.js?v=20261207-catalog"></script>
+        <script src="../public-menu-categories.js" defer></script>
         <script>
             console.log('Merchants page script loaded');
 

@@ -68,7 +68,7 @@ function discountOptionSelection(item){
   const normalized={};
   for(const group of Object.keys(value).sort()){
    const ids=value[group];
-   if(!/^[A-Za-z0-9_-]{1,100}$/.test(group)||!Array.isArray(ids)||ids.length>40||ids.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(id))||new Set(ids).size!==ids.length)fail('UNSUPPORTED_DISCOUNT_ITEMS');
+   if(!/^[A-Za-z0-9_-]{1,100}$/.test(group)||!Array.isArray(ids)||ids.length>40||ids.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(id)))fail('UNSUPPORTED_DISCOUNT_ITEMS');
    if(ids.length)Object.defineProperty(normalized,group,{value:[...ids].sort(),enumerable:true});
   }
   if(selection&&JSON.stringify(selection)!==JSON.stringify(normalized))fail('UNSUPPORTED_DISCOUNT_ITEMS');

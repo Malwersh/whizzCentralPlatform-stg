@@ -91,7 +91,7 @@ export function createExceptionCaseAdministration(options:{db:Pick<DynamoDBDocum
   const operations:Row[]=[access.guard,index,{Put:{...fence,Item:next}},{Put:{TableName:tables.holds,Item:{...eventKey,kind:'ORDER_EXCEPTION_CASE_EVENT',caseId,actorId:actor.subjectId,actorKind:'STAFF',action:v.action,reason:v.reason.trim(),requestDigest:digest,createdAt:at,receipt},ConditionExpression:'attribute_not_exists(orderId)'}},{Put:{TableName:tables.audit,Item:{datePartition:'date#'+at.slice(0,10).replace(/-/g,''),sk:at+'#'+v.idempotencyKey,logId:v.idempotencyKey,orderId:v.orderId,caseId,actorId:actor.subjectId,action:'EXCEPTION_CASE_'+v.action,reason:v.reason.trim(),beforeVersion:row.version,afterVersion:next.version,createdAt:at},ConditionExpression:'attribute_not_exists(sk)'}}];
   if(v.action==='ISSUE_RETURN_INSTRUCTIONS'){operations.push(set(exactCheck(tables.orders,ok,order),{returnInstructions:next.returnInstructions,updatedAt:at}));}
   else if(v.action==='DECLINE_CANCELLATION'){
-   operations.push(set(exactCheck(tables.orders,ok,order),{exceptionCancellation:{requestId:row.requestId,caseId,state:'DECLINED',version:next.version},updatedAt:at}));
+   operations.push(set(exactCheck(tables.orders,ok,order),{exceptionCancellation:{requestId:row.requestId,caseId,state:'DECLINED',version:next.version},dispatchOfferBlockedThrough:at,updatedAt:at}));
   }else operations.push(exactCheck(tables.orders,ok,order));
   if(!equal(await authority.authenticate(),actor))return fail('UNAUTHORIZED');
   try{await db.send(new TransactWriteCommand({TransactItems:operations as any}));}catch(e){const saved=await strongGet(db,tables.holds,eventKey);if(saved?.requestDigest===digest)return {...saved.receipt,replayed:true};throw e;}

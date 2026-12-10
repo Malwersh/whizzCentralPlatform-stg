@@ -4,6 +4,7 @@ import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-
 import { ApiGatewayManagementApiClient, PostToConnectionCommand } from '@aws-sdk/client-apigatewaymanagementapi';
 import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
+import { dismissCancellationOffers } from './dispatchCancellationOffers';
 import { createStagingDispatchCreator } from './dispatchCreator';
 import { createStagingDispatchFinancialHost } from './dispatchLegacyHost';
 import { strongGet, FinancialRow as Row } from './driverFinancialTransaction';
@@ -16,6 +17,7 @@ import { createFinanceRollout } from './financeRollout';
 import { createMapboxSecretReader } from './routingCredentials';
 import { createMapboxRoadRouter } from './roadRouting';
 import { financialDispatchTables } from './walletBindings';
+import { productionDispatchRecovery } from './productionDispatchRecovery';
 
 const account = '746727375268';
 const region = 'us-east-1';
@@ -24,8 +26,8 @@ const { firebaseBinding } = require('../../src/utils/notification-provider-bindi
 type Context = { awsRequestId: string; getRemainingTimeInMillis: () => number };
 type Start = (orderId: string, assignmentId: string, cycleId: string) => Promise<unknown>;
 
-export function createDispatchTrigger({streamArn,ruleArn,ready,tick}:{
-  streamArn:string;ruleArn:string;ready:(record:Row)=>Promise<unknown>;tick:()=>Promise<unknown>;
+export function createDispatchTrigger({streamArn,ruleArn,ready,withdraw,tick}:{
+  streamArn:string;ruleArn:string;ready:(record:Row)=>Promise<unknown>;withdraw?:(orderId:string)=>Promise<unknown>;tick:()=>Promise<unknown>;
 }) {
   return async (event:Row) => {
     if (event?.source==='aws.events' && event.account===account && event.region===region &&
@@ -37,8 +39,16 @@ export function createDispatchTrigger({streamArn,ruleArn,ready,tick}:{
     let readyOrders=0;
     for (const record of event.Records) {
       const data=record.dynamodb;
+      const previous=data?.OldImage?.exceptionCancellation?.M?.state?.S;
+      const current=data?.NewImage?.exceptionCancellation?.M?.state?.S;
+      if (record.eventName==='MODIFY'&&data?.Keys?.SK?.S==='META'&&previous!=='REQUESTED'&&current==='REQUESTED') {
+        if(withdraw&&typeof data.NewImage?.orderId?.S==='string')await withdraw(data.NewImage.orderId.S);
+        continue;
+      }
+      const resumed=data?.OldImage?.exceptionCancellation?.M?.state?.S==='REQUESTED'&&
+        data?.NewImage?.exceptionCancellation?.M?.state?.S==='DECLINED';
       if (record.eventName!=='MODIFY' || data?.Keys?.SK?.S!=='META' ||
-          data.NewImage?.status?.S!=='ready_for_pickup' || data.OldImage?.status?.S==='ready_for_pickup') continue;
+          data.NewImage?.status?.S!=='ready_for_pickup' || (data.OldImage?.status?.S==='ready_for_pickup'&&!resumed)) continue;
       await ready(record);
       readyOrders++;
     }
@@ -68,7 +78,7 @@ export async function handler(event:Row, context:Context) {
   const routing=createMapboxSecretReader({secrets:new SecretsManagerClient({maxAttempts:2}),
     secretArn:env.FINANCIAL_ROUTING_SECRET_ARN??'',accountId:account,region,timeoutMs:1500});
   const validatePush=createStagingFinancialPushValidation({db,env});
-  const sendPush=createStagingFinancialPushHandler({db:raw,env,getMessaging,verifyReference:async reference=>{await validatePush(reference);}});
+  const sendPush=createStagingFinancialPushHandler({db:raw,env,getMessaging,verifyReference:async reference=>(await validatePush(reference)).deviceId});
   const sendOffer=createStagingFinancialOfferDelivery({db,enableDeliveryFunding,enableFullCash,
     beforeSend:async (orderId,driverId)=>{await rollout.order(orderId,'SEND');rollout.driver(orderId,driverId);},
     postSocket:(ConnectionId,message)=>socket.send(new PostToConnectionCommand({ConnectionId,Data:Buffer.from(JSON.stringify(message))})),
@@ -87,6 +97,7 @@ export async function handler(event:Row, context:Context) {
       .run({orderId,assignmentId,owner:context.awsRequestId,leaseSeconds:20});
   };
   return createDispatchTrigger({streamArn,ruleArn,
+    withdraw:orderId=>dismissCancellationOffers({db,orderId,postSocket:(ConnectionId,message)=>socket.send(new PostToConnectionCommand({ConnectionId,Data:Buffer.from(JSON.stringify(message))}))}),
     ready:async record=>{
       const image=unmarshall(record.dynamodb.NewImage);
       if (!rollout.containsOrder(image.orderId,image)) throw Error('PRODUCTION_DISPATCH_ORDER_NOT_ELIGIBLE');
@@ -97,6 +108,7 @@ export async function handler(event:Row, context:Context) {
     },
     tick:()=>createStagingDispatchFinancialHost({db,enableFullCash,enableDeliveryFunding,
       remainingMs:()=>context.getRemainingTimeInMillis(),
+      recovery:productionDispatchRecovery(raw,tables.jobs,env.DISPATCH_RECOVERY_INDEX_MODE),
       start:({orderId,assignmentId,cycleId})=>start(orderId,assignmentId,cycleId),
     }).tick(context.awsRequestId),
   })(event);

@@ -4,7 +4,7 @@ import {financialWaveSK} from './financialDispatchKeys';
 import {DynamoDBDocumentClient,TransactWriteCommand} from '@aws-sdk/lib-dynamodb';
 import {strongGet,exactCheck,updateChecked,equal,FinancialRow as Row} from './driverFinancialTransaction';
 import {resolveFinancialOffer,versionedFinancialOfferView} from './financialOfferVersion';
-import {createStagingDriverOfferOrderReader,financialSnapshotFromOrderRead} from './driverOfferOrderReader';
+import {createStagingDriverOfferOrderReader,financialSnapshotFromOrderRead,offerWasWithdrawn} from './driverOfferOrderReader';
 import {quoteHash,quoteEntityIdValid} from './deliveryQuoteRecord';
 import {validateDispatchCycle} from './dispatchCycle';
 const fail=(code='FINANCIAL_DELIVERY_PROOF_REQUIRED'):never=>{throw Error(code);};
@@ -27,11 +27,11 @@ export function createStagingFinancialOfferDelivery(options:{db:Pick<DynamoDBDoc
   async function fence(){const f=await readStagingFinancialOfferDelivery(options,{orderId,offerId,waveNumber,dispatchDriverId:driverId});if(!equal(message,f.message))return fail();return f;}
   function ack(row:Row,reference:Row){
    const digest=quoteHash(reference),a=row.financialDeliveryAck;
-   if(a===undefined)return {schemaVersion:1,referenceDigest:digest,websocketAccepted:false,websocketUnavailable:false,pushAccepted:false};
-   if(a.schemaVersion!==1||a.referenceDigest!==digest||!['websocketAccepted','websocketUnavailable','pushAccepted'].every(k=>typeof a[k]==='boolean'))return fail();return a;
+   if(a===undefined)return {schemaVersion:1,referenceDigest:digest,websocketAccepted:false,websocketUnavailable:false,pushAccepted:false,pushUnavailable:false};
+   if(a.schemaVersion!==1||a.referenceDigest!==digest||!['websocketAccepted','websocketUnavailable','pushAccepted'].every(k=>typeof a[k]==='boolean')||(a.pushUnavailable!==undefined&&typeof a.pushUnavailable!=='boolean'))return fail();return a;
   }
   async function check(){const f=await fence();await db.send(new TransactWriteCommand({TransactItems:f.guards as any}));return f;}
-  async function mark(field?:'websocketAccepted'|'websocketUnavailable'|'pushAccepted'){
+  async function mark(field?:'websocketAccepted'|'websocketUnavailable'|'pushAccepted'|'pushUnavailable'){
    const f=await fence(),a={...ack(f.saved,f.reference),...(field?{[field]:true}:{}),updatedAt:new Date(now()).toISOString()};
    const writes=[updateChecked(exactCheck(OFFERS,key,f.saved),'SET #ack=:ack',{'#ack':'financialDeliveryAck'},{':ack':a}),...f.guards.filter(g=>g.ConditionCheck.TableName!==OFFERS)];
    try{await db.send(new TransactWriteCommand({TransactItems:writes as any,ClientRequestToken:quoteHash(writes).slice(0,36)}));}
@@ -55,14 +55,16 @@ export function createStagingFinancialOfferDelivery(options:{db:Pick<DynamoDBDoc
     if(accepted)await mark('websocketAccepted');}}
   }
   f=await check();a=ack(f.saved,f.reference);
-  if(!a.pushAccepted){
+  if(!a.pushAccepted&&!a.pushUnavailable){
    await options.beforeSend(orderId,driverId);
    const response=await options.postPush(f.reference);let body:Row;try{body=JSON.parse(response.body);}catch{return fail('FINANCIAL_DELIVERY_RETRY_REQUIRED');}
-   if(response.statusCode<200||response.statusCode>=300||body.success!==true||body.offerId!==offerId||body.eventId!==offerId||body.cycleId!==f.reference.cycleId||body.driverId!==f.reference.driverId||!Number.isSafeInteger(body.successCount)||body.successCount<1)return fail('FINANCIAL_DELIVERY_RETRY_REQUIRED');
-   await mark('pushAccepted');
+   if(response.statusCode<200||response.statusCode>=300||body.offerId!==offerId||body.eventId!==offerId||body.cycleId!==f.reference.cycleId||body.driverId!==f.reference.driverId)return fail('FINANCIAL_DELIVERY_RETRY_REQUIRED');
+   if(body.skipped==='NO_ACTIVE_DEVICE'&&a.websocketAccepted)await mark('pushUnavailable');
+   else if(body.success===true&&Number.isSafeInteger(body.successCount)&&body.successCount>=1)await mark('pushAccepted');
+   else return fail('FINANCIAL_DELIVERY_RETRY_REQUIRED');
   }
   f=await check();a=ack(f.saved,f.reference);
-  if(!a.pushAccepted||!a.websocketAccepted&&!a.websocketUnavailable)return fail('FINANCIAL_DELIVERY_RETRY_REQUIRED');
+  if(!(a.pushAccepted||a.pushUnavailable)||!a.websocketAccepted&&!a.websocketUnavailable)return fail('FINANCIAL_DELIVERY_RETRY_REQUIRED');
  };
 }
 
@@ -80,6 +82,7 @@ export async function readStagingFinancialOfferDelivery(options:{db:Pick<DynamoD
    const intent=await strongGet(db,JOBS,{orderId,SK:'DISPATCH_TRANSITION#'+job.dispatchTransition?.id});
    if(!intent||intent.state!=='APPLIED'||intent.cycleDigest!==cycle.digest||intent.waveNumber!==waveNumber||Date.parse(intent.waveDeadline)<=now())return fail();
    const read=await createStagingDriverOfferOrderReader({db,enableDeliveryFunding:options.enableDeliveryFunding,enableFullCash:options.enableFullCash}).read({orderId,branchId:offer.branchId});
+   if(offerWasWithdrawn(read.dispatchOfferBlockedThrough,saved.sentAt??offer.createdAt))return fail();
    if(offer.versionedOffer.schemaVersion===2?!equal(financialSnapshotFromOrderRead(read),offer.versionedOffer.financialSnapshot):read.snapshotHash!==offer.snapshotHash)return fail();
    const view=versionedFinancialOfferView(offer,driverId,offer.driverSubjectId,new Date(now()).toISOString(),options.enableDeliveryFunding,options.enableFullCash);
    const expected={type:'financial_wave_offer',eventId:offerId,waveNumber,offer:{...view,...(read.display?{display:read.display}:{})}};

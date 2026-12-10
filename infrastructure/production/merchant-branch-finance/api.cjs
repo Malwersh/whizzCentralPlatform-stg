@@ -75,6 +75,24 @@ function createHandler(deps, audience, env = process.env) {
         const {token, session, normalized} = deviceEvent(event);
         const input = inputFrom(event);
         if (resource === paths.finance) {
+          if (input.action === 'wallet_read') {
+            if (Object.keys(input).sort().join(',') !== 'action,input,kind' ||
+                !['balance', 'transactions', 'statement', 'sales-report'].includes(input.kind) ||
+                !input.input || typeof input.input !== 'object' || Array.isArray(input.input) ||
+                Object.values(input.input).some(value => typeof value !== 'string')) fail(400, 'INVALID_QUERY');
+            if (!/^[-a-f0-9]{36}:[\w-]{43}$/.test(session ?? '')) fail(401, 'SESSION_REVOKED');
+            try {
+              return reply(200, await deps.readMerchantDeviceWallet({
+                ...normalized, httpMethod: 'GET', path: '/wallet/branch-device/' + input.kind,
+                queryStringParameters: input.input,
+              }, {db, ordersTable: 'wizz-production-Orders'}));
+            } catch (error) {
+              const status = error.statusCode;
+              return [400, 401, 403, 409, 413].includes(status)
+                ? reply(status, {code: error.code})
+                : reply(503, {code: 'FINANCIAL_READ_UNAVAILABLE'});
+            }
+          }
           if (Object.keys(input).sort().join(',') !== 'action,httpMethod,input' || input.action !== 'settlements' ||
               !['GET', 'POST'].includes(input.httpMethod)) fail(400, 'PAYOUT_INVALID_REQUEST');
           if (!/^[-a-f0-9]{36}:[\w-]{43}$/.test(session ?? '')) fail(401, 'SESSION_REVOKED');
@@ -102,6 +120,12 @@ function createHandler(deps, audience, env = process.env) {
             readDiscounts: result.capabilities.readDiscounts, createDiscounts: result.capabilities.createDiscounts,
             editDiscounts: result.capabilities.editDiscounts, activateDiscounts: result.capabilities.activateDiscounts,
             deleteDiscounts: result.capabilities.deleteDiscounts,
+            readWalletBalance: result.capabilities.readWalletBalance,
+            readWalletTransactions: result.capabilities.readWalletTransactions,
+            readSalesReports: result.capabilities.readSalesReports,
+            exportWallet: result.capabilities.exportWallet,
+            exportSalesReports: result.capabilities.exportSalesReports,
+            transferFunds: result.capabilities.transferFunds,
             readSettlements: result.capabilities.readSettlements,
             requestPayout: result.capabilities.requestPayout, receivePayout: result.capabilities.receivePayout,
           }, staff: {...result.staff, permissions: result.staff.permissions.filter(permission => capabilities.has(permission))}});

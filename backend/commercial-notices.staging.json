@@ -8,6 +8,14 @@
     "PushRoleName": {
       "Type": "String"
     },
+    "IndexedDeliveryEnabled": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "true",
+        "false"
+      ]
+    },
     "DeliveryEnabled": {
       "Type": "String",
       "Default": "false",
@@ -18,6 +26,14 @@
     }
   },
   "Conditions": {
+    "IndexedDeliveryEnabled": {
+      "Fn::Equals": [
+        {
+          "Ref": "IndexedDeliveryEnabled"
+        },
+        "true"
+      ]
+    },
     "DeliveryEnabled": {
       "Fn::Equals": [
         {
@@ -310,7 +326,13 @@
           {
             "Id": "StaffCommercialNotices",
             "Arn": "arn:aws:lambda:us-east-1:699561669180:function:staging-wizz-staff-service",
-            "Input": "{\"action\": \"commercial_notice_tick\"}"
+            "Input": {
+              "Fn::If": [
+                "IndexedDeliveryEnabled",
+                "{\"action\": \"commercial_notice_due_tick\"}",
+                "{\"action\": \"commercial_notice_tick\"}"
+              ]
+            }
           }
         ]
       }
@@ -328,6 +350,119 @@
           ]
         },
         "SourceAccount": "699561669180"
+      }
+    },
+    "PushAgreementNoticeRead": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "PushRoleName"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:GetItem"
+              ],
+              "Resource": "arn:aws:dynamodb:us-east-1:699561669180:table/staging-PlatformStaff",
+              "Condition": {
+                "Null": {
+                  "dynamodb:Attributes": "false"
+                },
+                "ForAllValues:StringEquals": {
+                  "dynamodb:Attributes": [
+                    "pk",
+                    "sk",
+                    "ownerId",
+                    "businessId",
+                    "draftVersion",
+                    "draftHash",
+                    "eventId",
+                    "status",
+                    "createdAt",
+                    "expiresAt",
+                    "attempts",
+                    "nextAttemptAt",
+                    "leaseUntil",
+                    "sentTokenHashes",
+                    "id",
+                    "kind",
+                    "version",
+                    "hash",
+                    "businessIds",
+                    "publishedVersion",
+                    "subjectId",
+                    "cognitoUserId",
+                    "deletionRequestId",
+                    "deletedAt",
+                    "isDeleted",
+                    "role",
+                    "permissionSchema",
+                    "grant"
+                  ]
+                },
+                "ForAllValues:StringLike": {
+                  "dynamodb:LeadingKeys": [
+                    "AGREEMENT_NOTICE#*"
+                  ]
+                }
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:GetItem"
+              ],
+              "Resource": "arn:aws:dynamodb:us-east-1:699561669180:table/staging-MerchantPlatform",
+              "Condition": {
+                "Null": {
+                  "dynamodb:Attributes": "false"
+                },
+                "ForAllValues:StringEquals": {
+                  "dynamodb:Attributes": [
+                    "pk",
+                    "sk",
+                    "ownerId",
+                    "businessId",
+                    "draftVersion",
+                    "draftHash",
+                    "eventId",
+                    "status",
+                    "createdAt",
+                    "expiresAt",
+                    "attempts",
+                    "nextAttemptAt",
+                    "leaseUntil",
+                    "sentTokenHashes",
+                    "id",
+                    "kind",
+                    "version",
+                    "hash",
+                    "businessIds",
+                    "publishedVersion",
+                    "subjectId",
+                    "cognitoUserId",
+                    "deletionRequestId",
+                    "deletedAt",
+                    "isDeleted",
+                    "role",
+                    "permissionSchema",
+                    "grant"
+                  ]
+                },
+                "ForAllValues:StringLike": {
+                  "dynamodb:LeadingKeys": [
+                    "COMMERCIAL_AGREEMENT#*"
+                  ]
+                }
+              }
+            }
+          ]
+        }
       }
     }
   }

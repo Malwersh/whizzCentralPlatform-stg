@@ -11,11 +11,11 @@ export function statementPeriod(from?:string,to?:string){
 }
 // Quote every cell and neutralize spreadsheet formulas in textual fields.
 export function csvCell(value:unknown){let s=String(value??'');if(typeof value!=='number'&&/^[\s\u0000-\u001f]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
-export async function walletStatement(walletId:string,period:ReturnType<typeof statementPeriod>,exportCsv:boolean){
+export async function walletStatement(walletId:string,period:ReturnType<typeof statementPeriod>,exportCsv:boolean, database:Pick<typeof docClient, 'send'> = docClient){
  const names=Object.fromEntries(fields.map((f,i)=>['#f'+i,f]));
  const entries:Record<string,any>[]=[];const seen=new Set<string>();let cursor:Record<string,any>|undefined;
  for(let page=0;page<8;page++){
-  const result=await docClient.send(new QueryCommand({TableName:TABLES.LEDGER,KeyConditionExpression:'walletId=:wallet AND sk BETWEEN :start AND :end',ExpressionAttributeValues:{':wallet':walletId,':start':'ts#'+period.start,':end':'ts#'+period.endExclusive},ExpressionAttributeNames:names,ProjectionExpression:Object.keys(names).join(','),ConsistentRead:true,ScanIndexForward:true,Limit:100,...(cursor?{ExclusiveStartKey:cursor}:{})}));
+  const result=await database.send(new QueryCommand({TableName:TABLES.LEDGER,KeyConditionExpression:'walletId=:wallet AND sk BETWEEN :start AND :end',ExpressionAttributeValues:{':wallet':walletId,':start':'ts#'+period.start,':end':'ts#'+period.endExclusive},ExpressionAttributeNames:names,ProjectionExpression:Object.keys(names).join(','),ConsistentRead:true,ScanIndexForward:true,Limit:100,...(cursor?{ExclusiveStartKey:cursor}:{})}));
   for(const row of result.Items||[]){
    // Never present foreign, malformed or ambiguous records as a complete statement.
    if(row.walletId!==walletId||typeof row.sk!=='string'||row.sk<'ts#'+period.start||row.sk>='ts#'+period.endExclusive||!Number.isSafeInteger(row.amount))invalid('STATEMENT_DATA_UNAVAILABLE',409);

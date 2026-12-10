@@ -36,6 +36,11 @@ def build(include_orders=False):
             isinstance(entry['Resource'], dict) and entry['Resource'].get('Fn::Sub', '').endswith('/wizz-production-Merchants'))]
     pool = 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/us-east-1_2sKZ4fGbZ'
     s.append(allow('cognito-idp:AdminGetUser', sub(pool)))
+    s.append(allow('s3:GetObject', sub('arn:${AWS::Partition}:s3:::wizz-production-driver-documents-746727375268-us-east-1/drivers/*/profile_selfie/*')))
+    s.append(allow('dynamodb:GetItem', sub('arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/wizz-production-Drivers'), {
+        'ForAllValues:StringEquals': {'dynamodb:Attributes': ['driverId','name','approvedProfilePhotoUrl','deletionRequestId','deletedAt','isDeleted']},
+        'Null': {'dynamodb:Attributes':'false'},
+    }))
     base = profile()['Resources']
     for key in ['Api', 'Authorizer', 'Deployment', 'Stage']:
         resources[key] = base[key]
@@ -66,6 +71,7 @@ def build(include_orders=False):
     if include_orders:
         from prepare_customer_storefront import table
         s.append(allow('dynamodb:Query', table('Orders/index/GSI_BusinessId')))
+        s.append(allow('dynamodb:Query', table('Favorites/index/businessId-userId-index')))
         add('Orders','AWS::ApiGateway::Resource',{'RestApiId':ref('Api'),'ParentId':ref('Merchant'),'PathPart':'orders'})
         add('Business','AWS::ApiGateway::Resource',{'RestApiId':ref('Api'),'ParentId':ref('Orders'),'PathPart':'{businessId}'})
         method = {**resources['Respond']['Properties'], 'ResourceId':ref('Business'), 'HttpMethod':'GET'}
@@ -87,7 +93,7 @@ if __name__ == '__main__':
     entry = subprocess.check_output([
         str(REPO / 'backend/wallet-service/node_modules/.bin/esbuild'),
         'backend/wallet-service/src/productionMerchantOrderResponses.ts', '--bundle', '--platform=node',
-        '--target=node22','--format=cjs','--log-level=error','--external:@aws-sdk/*',
+        '--target=node22','--format=cjs','--log-level=error','--external:@aws-sdk/client-*','--external:@aws-sdk/lib-dynamodb',
     ], cwd=REPO)
     archive = output/'merchant-order-responses.zip'
     with ZipFile(archive, 'w') as zipper:

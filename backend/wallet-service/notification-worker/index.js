@@ -6,6 +6,32 @@ const {unmarshall}=require('@aws-sdk/util-dynamodb');
 const admin=require('firebase-admin');
 const db=DynamoDBDocumentClient.from(new DynamoDBClient({}));
 let messagingPromise;
+const {recordNotice} = require('./merchant-inbox');
+const {merchantBranchNoticeAllowed} = require('./merchant-financial-device');
+
+function merchantFinancialCopy(type, status) {
+  if (type === 'merchant_payout_updated' && status === 'AWAITING_RECEIPT') return {
+    title: 'طلب صرف بانتظار تأكيد الاستلام',
+    body: 'راجع سند الصرف وأكّد الاستلام بعد استلام المبلغ فعليًا.',
+  };
+  if (type === 'merchant_payout_updated' && status === 'PAID') return {
+    title: 'اكتمل صرف مستحقات الفرع',
+    body: 'يمكنك مراجعة تفاصيل الصرف في مستحقات الفرع.',
+  };
+  if (type === 'merchant_payout_updated') return {
+    title: 'تحديث على مستحقات الفرع',
+    body: 'راجع حالة طلب الصرف بعد التحقق المالي.',
+  };
+  if (type === 'wallet_transfer_completed') return {
+    title: 'اكتمل تحويل المحفظة',
+    body: 'راجع حركة التحويل بعد التحقق المالي.',
+  };
+  return {
+    title: 'تحديث على حساب المتجر',
+    body: 'راجع تفاصيل الحركة بعد التحقق المالي.',
+  };
+}
+
 async function getMessaging(){
  if(!messagingPromise) messagingPromise=(async()=>{
   const secret=await new SecretsManagerClient({}).send(new GetSecretValueCommand({SecretId:process.env.FIREBASE_ADMIN_SA_SECRET_ID}));
@@ -17,7 +43,7 @@ async function getMessaging(){
 const digest=token=>createHash('sha256').update(token).digest('hex');
 const merchantPayoutPrefix='MERCHANT_PAYOUT_NOTICE#';
 const merchantPayoutEvent=/^MERCHANT_PAYOUT_NOTICE#[a-f0-9]{64}$/;
-const returnNoticeEvent=/^(?:RETURN_TASK_NOTICE|EXCEPTION_FINANCIAL_NOTICE)#[a-f0-9]{64}$/;
+const returnNoticeEvent=/^(?:(?:RETURN_TASK_NOTICE|EXCEPTION_FINANCIAL_NOTICE)#[a-f0-9]{64}|DRIVER_PAYOUT#DPO:[a-f0-9]{48}#[1-9][0-9]*)$/;
 const {returnNoticeAllowed,returnNoticeDeviceAllowed}=require('./return-notice-device');
 const supportReplyPrefix='CN:';
 const supportReplyEvent=/^CN:[a-f0-9]{64}$/;
@@ -62,31 +88,43 @@ async function codNoticeAllowed(client,item,at,supportReplyTables){
  return true;
 }
 
-function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTables,supportReplyTables,returnNoticeTables,canRetry=()=>true}={}){
- if([merchantPayoutTables,supportReplyTables,returnNoticeTables].filter(Boolean).length>1)throw Error('AMBIGUOUS_NOTICE_SCOPE');
- const binding=merchantPayoutTables??supportReplyTables??returnNoticeTables;
+function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTables,supportReplyTables,returnNoticeTables,driverReviewTables,canRetry=()=>true}={}){
+ if([merchantPayoutTables,supportReplyTables,returnNoticeTables,driverReviewTables].filter(Boolean).length>1)throw Error('AMBIGUOUS_NOTICE_SCOPE');
+ const binding=merchantPayoutTables??supportReplyTables??returnNoticeTables??driverReviewTables;
  const table=binding?.outbox??process.env.WALLET_NOTIFICATIONS_TABLE;
  const pushTokens=binding?.pushTokens??process.env.PUSH_TOKENS_TABLE;
  const scopedNotice=merchantPayoutTables
   ? {prefix:merchantPayoutPrefix,event:merchantPayoutEvent,type:'merchant_payout_updated',app:'merchant'}
   : supportReplyTables
    ? {prefix:supportReplyPrefix,event:supportReplyEvent,type:'support_reply',app:'user'}
-   : returnNoticeTables?{event:returnNoticeEvent}:null;
- const scope=merchantPayoutTables?{
+   : returnNoticeTables?{event:returnNoticeEvent}:driverReviewTables
+     ? {prefix:'DRIVER_REVIEW#',event:/^DRIVER_REVIEW#[A-Za-z0-9:#_-]{1,240}$/}
+     : null;
+ const scope=driverReviewTables?{
+  expression:' AND (#type = :account OR #type = :documents) AND recipientApp = :driver',
+  names:{'#type':'type'},
+  values:{':account':'driver_review_changed',':documents':'driver_document_review_changed',':driver':'driver'},
+ }:merchantPayoutTables?{
   expression:' AND #type = :payout AND recipientApp = :merchant',
   names:{'#type':'type'},
   values:{':payout':'merchant_payout_updated',':merchant':'merchant'},
  }:returnNoticeTables?{
-  expression:' AND ((#type IN (:task, :driverFinance) AND recipientApp = :driver) OR (#type = :merchantFinance AND recipientApp = :merchant))',
+  expression:' AND ((#type IN (:task, :driverFinance, :driverPayout) AND recipientApp = :driver) OR (#type = :merchantFinance AND recipientApp = :merchant))',
   names:{'#type':'type'},
   values:{':task':'driver_return_task_updated',':driverFinance':'driver_exception_financial_updated',
-   ':merchantFinance':'merchant_exception_financial_updated',':driver':'driver',':merchant':'merchant'},
+   ':driverPayout':'wallet_cash_payout',':merchantFinance':'merchant_exception_financial_updated',':driver':'driver',':merchant':'merchant'},
  }:supportReplyTables?{
   expression:' AND #type IN (:noticeType, :complaintType) AND recipientApp = :noticeApp',
   names:{'#type':'type'},
   values:{':noticeType':scopedNotice.type,':complaintType':'order_complaint_updated',':noticeApp':scopedNotice.app},
  }:{expression:'',values:{}};
  async function noticeAllowed(item) {
+  if(driverReviewTables){
+   const key={pk:'ACCOUNT_LIFECYCLE#DRIVER#'+item.driverId,sk:'META'};
+   const {Item}=await client.send(new GetCommand({TableName:driverReviewTables.lifecycle,
+    Key:key,ConsistentRead:true,ProjectionExpression:'pk'}));
+   return !Item;
+  }
   return returnNoticeTables?returnNoticeAllowed(client,item,returnNoticeTables):
    await codNoticeAllowed(client,item,clock(),supportReplyTables)&&(!supportReplyTables||await supportReplyAllowed(client,item,supportReplyTables));
  }
@@ -111,12 +149,21 @@ function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTable
   let retry=false,hadToken=false,suppressed=false;
   try{
    if(!await noticeAllowed(item))suppressed=true;
+   if (!suppressed && process.env.MERCHANT_INBOX_TABLE && item.recipientApp === 'merchant' &&
+       item.type === 'merchant_payout_updated' && merchantPayoutEvent.test(item.eventId) &&
+       await merchantBranchNoticeAllowed(client, item, item.branchId, merchantPayoutTables)) {
+     await recordNotice(client, {branch: item.branchId, owner: item.driverId, recipient: item.driverId,
+       eventId: item.eventId, type: item.type, ...merchantFinancialCopy(item.type, item.payoutStatus),
+       data: {payoutId: item.payoutId}});
+   }
    let cursor;
    do{
     if(suppressed)break;
     const result=await client.send(new QueryCommand({TableName:pushTokens,IndexName:'SubjectIdIndex',KeyConditionExpression:'subjectId = :driver',ExpressionAttributeValues:{':driver':item.driverId},ExclusiveStartKey:cursor}));
     for(const record of result.Items || []){
      if(record.app!==(item.recipientApp || 'driver') || !record.token)continue;
+     if(driverReviewTables&&(record.env!=='production'||record.subjectId!==item.driverId||
+       (record.ttl!=null&&record.ttl<=Math.floor(clock()/1000))))continue;
      if(returnNoticeTables&&!await returnNoticeDeviceAllowed(client,item,record,returnNoticeTables,clock()))continue;
      if(supportReplyTables&&!await supportReplyDeviceAllowed(client,item,record,supportReplyTables,clock()))continue;
      hadToken=true;
@@ -124,11 +171,17 @@ function createWorker(client,messaging,clock=()=>Date.now(),{merchantPayoutTable
      if(delivered.has(hash))continue;
      try{
       if(!await noticeAllowed(item)){suppressed=true;break;}
+      if(driverReviewTables){
+       const {Item:current}=await client.send(new GetCommand({TableName:pushTokens,
+        Key:{token:record.token},ConsistentRead:true}));
+       if(current?.subjectId!==item.driverId||current.app!=='driver'||current.env!=='production'||
+         (current.ttl!=null&&current.ttl<=Math.floor(clock()/1000)))continue;
+      }
       const financialDevicePolicy=merchantPayoutTables||returnNoticeTables||process.env.MERCHANT_FINANCIAL_DEVICE_POLICY_ENABLED==='true';
       if(['merchant_payout_updated','merchant_exception_financial_updated'].includes(item.type)&&!financialDevicePolicy)continue;
       if(financialDevicePolicy&&!await require('./merchant-financial-device').merchantFinancialDeviceAllowed(client,item,record,clock(),merchantPayoutTables??returnNoticeTables))continue;
       const sender=await messaging();
-      await sender.send({token:record.token,notification:item.recipientApp==='merchant'?{title:'تحديث على حساب المتجر',body:'افتح التطبيق للاطلاع على التفاصيل بعد التحقق.'}:supportReplyTables?(item.type==='support_reply'?{title:'رد جديد من الدعم',body:'وصل رد على محادثتك. افتح التطبيق للاطلاع عليه.'}:{title:'تحديث على شكوى طلبك',body:'افتح تفاصيل الشكوى للاطلاع على التحديث.'}):{title:item.title,body:item.body},data:item.recipientApp==='merchant'?{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.type==='merchant_payout_updated'?{branchId:item.branchId,payoutId:item.payoutId}:{}),action:'open_wallet'}:item.type==='dispatch_offer_closed'?{type:'offer_taken',action:'remove_offer',eventId:item.eventId,driverId:item.driverId,offerId:item.offerId,orderId:item.orderId,cycleId:item.cycleId}:{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.orderId?{orderId:item.orderId}:{}),...(item.sessionId?{sessionId:item.sessionId}:{}),topupId:item.topupId || '',amount:['wallet_cod_lifecycle','driver_return_task_updated','driver_exception_financial_updated'].includes(item.type)?'':String(item.amount || 0),reviewStatus:item.reviewStatus || '',action:item.type==='driver_return_task_updated'?'open_notifications':item.type==='order_complaint_updated'?'open_complaint':item.type==='support_reply'?'open_support':item.type==='driver_review_changed'?'refresh_profile':'open_wallet'},android:{priority:'high',notification:{tag:item.eventId}},apns:{headers:{'apns-priority':'10','apns-push-type':'alert','apns-collapse-id':digest(item.eventId).slice(0,48)},payload:{aps:{sound:'default','content-available':1}}}});
+      await sender.send({token:record.token,notification:item.recipientApp==='merchant'?merchantFinancialCopy(item.type, item.payoutStatus):supportReplyTables?(item.type==='support_reply'?{title:'رد جديد من الدعم',body:'وصل رد على محادثتك. افتح التطبيق للاطلاع عليه.'}:{title:'تحديث على شكوى طلبك',body:'افتح تفاصيل الشكوى للاطلاع على التحديث.'}):{title:item.title,body:item.body},data:item.recipientApp==='merchant'?{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.type==='merchant_payout_updated'?{branchId:item.branchId,payoutId:item.payoutId}:{}),action:'open_wallet'}:item.type==='dispatch_offer_closed'?{type:'offer_taken',action:'remove_offer',eventId:item.eventId,driverId:item.driverId,offerId:item.offerId,orderId:item.orderId,cycleId:item.cycleId}:{type:item.type,eventId:item.eventId,driverId:item.driverId,...(item.orderId?{orderId:item.orderId}:{}),...(item.sessionId?{sessionId:item.sessionId}:{}),topupId:item.topupId || '',amount:['wallet_cod_lifecycle','driver_return_task_updated','driver_exception_financial_updated'].includes(item.type)?'':String(item.amount || 0),reviewStatus:item.reviewStatus || '',action:item.type==='driver_return_task_updated'?'open_notifications':item.type==='order_complaint_updated'?'open_complaint':item.type==='support_reply'?'open_support':item.type==='driver_review_changed'?'refresh_profile':item.type==='driver_document_review_changed'?'open_driver_documents':'open_wallet'},android:{priority:'high',notification:{tag:item.eventId}},apns:{headers:{'apns-priority':'10','apns-push-type':'alert','apns-collapse-id':digest(item.eventId).slice(0,48)},payload:{aps:{sound:'default','content-available':1}}}});
       await client.send(new UpdateCommand({TableName:table,Key:{eventId},UpdateExpression:'ADD deliveredTokenHashes :hash',ConditionExpression:'leaseOwner = :owner',ExpressionAttributeValues:{':hash':new Set([hash]),':owner':owner}}));
       delivered.add(hash);
      }catch(error){

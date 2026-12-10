@@ -22,7 +22,7 @@ export function createStagingStorefrontRoute(options:{db:Pick<DynamoDBDocumentCl
    throw Error('CUSTOMER_UNAVAILABLE');
   await options.beforeCalculate(c,selection);
   const route=await createStagingDeliveryPricingContext({db:options.db,authenticateCustomer:options.authenticateCustomer,
-   router:options.createRouter(options.db),now:options.now}).routeInformation(selection);
+   router:options.createRouter(options.db),now:options.now,storefrontPreview:true}).routeInformation(selection);
   const fresh=await options.authenticateCustomer();
   if(fresh.userId!==c.userId||fresh.subjectId!==c.subjectId)throw Error('CUSTOMER_UNAVAILABLE');
   const readinessReasons:string[]=[];

@@ -104,12 +104,52 @@ function createReviewApi({db,verifyAccessToken,liveIdentity,GetCommand,ScanComma
    rating:rate(snapshot.customerRating,1,5),ratingCount:count(snapshot.customerRatingCount),
   });
  }
+ const proposal=profile.nameChangeRequest;
+ const staffGuard=()=>vehicles.fence(TABLE,{pk:'EMPLOYEE#'+actor.employeeId,sk:'PROFILE'},actor,
+  ['employeeId','version','status','roles','scope','minimumAuthTime']);
+ const lifecycleGuard={ConditionCheck:{TableName:LIFECYCLE,
+  Key:{pk:'ACCOUNT_LIFECYCLE#DRIVER#'+driverId,sk:'META'},
+  ConditionExpression:'attribute_not_exists(pk)'}};
+ const proposalGuard=()=>vehicles.fence(DRIVERS,{driverId},profile,
+  ['driverId','cognitoSub','name','fullName','work_region_id','nameChangeRequest','isDeleted','deletedAt','deletionRequestId']);
+ const reviewName=reviewWritesEnabled&&allowed(actor,'drivers.review',profile.work_region_id);
+ const proposalSummary=proposal?{id:proposal.id,proposedName:proposal.proposedName,
+  status:proposal.status,reason:proposal.reason??null}:null;
+ if(body?.action==='REVIEW_NAME_CHANGE'){
+  if(!reviewName||!allowed(actor,'drivers.documents.read',profile.work_region_id))fail('PERMISSION_REQUIRED');
+  if(profile.isDeleted||profile.deletedAt||profile.deletionRequestId)fail('DRIVER_UNAVAILABLE',404);
+  if(!proposal||proposal.status!=='PENDING_REVIEW'||body.requestId!==proposal.id)fail('STATE_CHANGED',409);
+  const reason=typeof body.reason==='string'?body.reason.trim():'';
+  if(!['APPROVED','REJECTED'].includes(body.decision)||!reason||reason.length>1000)fail('INVALID_NAME_DECISION',400);
+  if(typeof proposal.proposedName!=='string'||!proposal.proposedName.trim()||proposal.proposedName.length>100)fail('INVALID_NAME_DECISION',400);
+  const prefix='s3://'+BUCKET+'/drivers/'+driverId+'/name_change_evidence/';
+  if(typeof proposal.evidenceUrl!=='string'||!proposal.evidenceUrl.startsWith(prefix))fail('DOCUMENT_UNAVAILABLE',404);
+  const head=await s3.send(new HeadObjectCommand({Bucket:BUCKET,Key:proposal.evidenceUrl.slice(('s3://'+BUCKET+'/').length)}));
+  if(!head.VersionId||head.VersionId!==body.evidenceVersion||head.DeleteMarker)fail('STATE_CHANGED',409);
+  const reviewedAt=new Date(now()).toISOString(),approved=body.decision==='APPROVED';
+  const decision={...proposal,status:body.decision,reason,reviewedAt,reviewedBy:actor.employeeId};
+  const guard=proposalGuard().ConditionCheck;
+  await db.send(new TransactWriteCommand({TransactItems:[staffGuard(),lifecycleGuard,{Update:{
+   ...guard,UpdateExpression:'SET #request=:request,#updated=:updated'+(approved?',#name=:name,#fullName=:name':''),
+   ExpressionAttributeNames:{...guard.ExpressionAttributeNames,'#request':'nameChangeRequest','#updated':'updatedAt',
+    ...(approved?{'#name':'name','#fullName':'fullName'}:{})},
+   ExpressionAttributeValues:{...guard.ExpressionAttributeValues,':request':decision,':updated':reviewedAt,
+    ...(approved?{':name':proposal.proposedName}:{})},
+  }},...require('../../../backend/src/utils/driver-inbox').nameReview('wizz-production-WalletNotifications', LIFECYCLE,
+   profile, proposal.id, approved, reviewedAt),audit.write(TABLE,actor,actor.employeeId,'DRIVER_NAME_CHANGE_REVIEWED',
+   {driverId,requestId:proposal.id,status:proposal.status},
+   {driverId,requestId:proposal.id,status:body.decision,objectVersion:head.VersionId},randomUUID())]}));
+  return response(200,{status:body.decision});
+ }
  if(match[2]==='documents/view'){
  const q=event.queryStringParameters||{};
- if(Object.keys(q).some(k=>!['kind','vehicleId'].includes(k)))fail('INVALID_DOCUMENT_SELECTION',400);
+ if(Object.keys(q).some(k=>!['kind','vehicleId','requestId','replacement'].includes(k)))fail('INVALID_DOCUMENT_SELECTION',400);
  let url;
- if(['drivingLicense','nationalId'].includes(q.kind)&&!q.vehicleId)url=profile[q.kind+'Url'];
- else if(q.kind==='registrationPaper'&&typeof q.vehicleId==='string')url=vehicles.registry(profile).items[q.vehicleId]?.registrationUrl;
+ if(['drivingLicense','nationalId'].includes(q.kind)&&!q.vehicleId)url=q.replacement==='true'?profile.pendingPersonalDocuments?.[q.kind]?.url:profile[q.kind+'Url'];
+ else if(q.kind==='nameChangeEvidence'&&!q.vehicleId&&proposal&&q.requestId===proposal.id&&
+   proposal.evidenceUrl?.startsWith('s3://'+BUCKET+'/drivers/'+driverId+'/name_change_evidence/'))url=proposal.evidenceUrl;
+ else if(q.kind==='profilePhoto'&&!q.vehicleId)url=profile.pendingProfilePhotoUrl;
+ else if(q.kind==='registrationPaper'&&typeof q.vehicleId==='string'){const vehicle=vehicles.registry(profile).items[q.vehicleId];url=q.replacement==='true'?vehicle?.pendingRenewal?.url:vehicle?.registrationUrl;}
  else fail('INVALID_DOCUMENT_SELECTION',400);
  if(profile.isDeleted||profile.deletedAt||profile.deletionRequestId)fail('DRIVER_UNAVAILABLE',404);
  if(!vehicles.owns(url,driverId,BUCKET))fail('DOCUMENT_UNAVAILABLE',404);
@@ -118,17 +158,21 @@ function createReviewApi({db,verifyAccessToken,liveIdentity,GetCommand,ScanComma
  if(!head.VersionId||head.DeleteMarker)fail('DOCUMENT_UNAVAILABLE',404);
  const evidence={driverId,documentKind:q.kind,vehicleId:q.vehicleId||null,objectVersion:head.VersionId,reason:'فتح وثيقة لمراجعة اعتماد السائق'};
  await db.send(new TransactWriteCommand({TransactItems:[
- vehicles.fence(DRIVERS,{driverId},profile),
+ q.kind==='nameChangeEvidence'?proposalGuard():vehicles.fence(DRIVERS,{driverId},profile),
  vehicles.fence(TABLE,{pk:'EMPLOYEE#'+actor.employeeId,sk:'PROFILE'},actor,['employeeId','version','status','roles','scope','minimumAuthTime']),
  {ConditionCheck:{TableName:LIFECYCLE,Key:{pk:'ACCOUNT_LIFECYCLE#DRIVER#'+driverId,sk:'META'},ConditionExpression:'attribute_not_exists(pk)'}},
  audit.write(TABLE,actor,actor.employeeId,'DRIVER_DOCUMENT_VIEW_AUTHORIZED',null,evidence,randomUUID())]}));
  const signedUrl=await signDocument({Bucket:BUCKET,Key:key,VersionId:head.VersionId,ResponseCacheControl:'no-store',ResponseContentDisposition:'inline'},60);
- return response(200,{url:signedUrl,expiresIn:60});
+ return response(200,{url:signedUrl,expiresIn:60,...(q.kind==='nameChangeEvidence'?{evidenceVersion:head.VersionId}:{})});
  }
  if(body?.decision==='APPROVED'){
  let urls=[];
- if(body.action==='REVIEW_DOCUMENT')urls=[profile[body.documentKind+'Url']];
- if(body.action==='REVIEW')urls=[vehicles.registry(profile).items[body.vehicleId]?.registrationUrl];
+ if(body.action==='REVIEW_DOCUMENT'){
+  const current=body.documentKind==='profilePhoto'?profile.pendingProfilePhotoUrl:profile[body.documentKind+'Url'];
+  const proposal=profile.pendingPersonalDocuments?.[body.documentKind]?.url;
+  urls=[proposal&&body.expectedDocumentUrl===proposal?proposal:current];
+ }
+ if(body.action==='REVIEW'){const vehicle=vehicles.registry(profile).items[body.vehicleId];const proposal=vehicle?.pendingRenewal?.url;urls=[proposal&&body.expectedDocumentUrl===proposal?proposal:vehicle?.registrationUrl];}
  if(body.action==='REVIEW_ACCOUNT'){
  const rows=[];let cursor;
  do{const p=await db.send(new ScanCommand({TableName:REGIONS,ExclusiveStartKey:cursor,Limit:100}));rows.push(...p.Items||[]);cursor=p.LastEvaluatedKey;if(rows.length>10000)fail('REGIONS_UNAVAILABLE',503);}while(cursor);
@@ -144,7 +188,7 @@ function createReviewApi({db,verifyAccessToken,liveIdentity,GetCommand,ScanComma
  authorize(p){if(!allowed(actor,permission,p.work_region_id)||JSON.stringify(vehicles.criticalFields.map(k=>p[k]))!==JSON.stringify(vehicles.criticalFields.map(k=>profile[k])))fail('STATE_CHANGED',409);},
  ...(body?{lifecycleGuard:{ConditionCheck:{TableName:LIFECYCLE,Key:{pk:'ACCOUNT_LIFECYCLE#DRIVER#'+driverId,sk:'META'},ConditionExpression:'attribute_not_exists(pk)'}},staffGuard:vehicles.fence(TABLE,{pk:'EMPLOYEE#'+actor.employeeId,sk:'PROFILE'},actor,['employeeId','version','status','roles','scope','minimumAuthTime']),audit:(action,before,after)=>audit.write(TABLE,actor,actor.employeeId,action,before,after,randomUUID())}:{})
  },{driverId,actorId:actor.employeeId,staff:true,body});
- return response(200,{...result,capabilities:{review:reviewWritesEnabled&&allowed(actor,'drivers.review',profile.work_region_id),suspend:reviewWritesEnabled&&allowed(actor,'drivers.suspend',profile.work_region_id)}});
+ return response(200,{...result,nameChangeRequest:proposalSummary,capabilities:{review:reviewWritesEnabled&&allowed(actor,'drivers.review',profile.work_region_id),suspend:reviewWritesEnabled&&allowed(actor,'drivers.suspend',profile.work_region_id)}});
  }catch(e){if(['TransactionCanceledException','ConditionalCheckFailedException'].includes(e.name))return response(409,{error:'STATE_CHANGED'});return response(e.status||503,{error:e.status?e.code||e.message:'REVIEW_UNAVAILABLE'});}
  };
 }

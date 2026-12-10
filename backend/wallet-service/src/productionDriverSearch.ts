@@ -1,3 +1,4 @@
+import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
@@ -8,6 +9,7 @@ import { createProductionDriverMap } from './productionDriverMap';
 import { productionDriverHistory } from './productionDriverHistory';
 import { exactCheck, strongGet, updateChecked, FinancialRow as Row } from './driverFinancialTransaction';
 
+const {isOfferDeviceId} = require('../../src/utils/driver-offer-device');
 const vehicles = require('../../shared/driver-vehicles-308');
 const mapActivity = require('../../shared/production-driver-map-activity');
 const mapTools = require('../../shared/driver-map-settings-329');
@@ -72,12 +74,13 @@ function regionPayload(area:Area) {
   return {id:area.id,name:area.name,district_name:area.districtName,governorate_name:area.governorateName};
 }
 
-export function createProductionDriverSearch({db,authenticate,locate,checkRegion,loadMap=createProductionDriverMap(db),now=Date.now}:{
+export function createProductionDriverSearch({db,authenticate,locate,checkRegion,loadMap=createProductionDriverMap(db),publishTripPoint,now=Date.now}:{
   db:DB;authenticate:(accessToken:string)=>Promise<{subjectId:string}>;
   locate:(point:Point)=>Promise<Area|null>;
   checkRegion:(profile:Row,area:Area,point:Point)=>Promise<Permission>;
   loadMap?:(point:Point,regionId:string)=>Promise<Row>;
   now?:()=>number;
+  publishTripPoint?:(driverId:string,orderId:string)=>Promise<void>;
 }) {
   return async (event:Row) => {
     const path=event?.resource;
@@ -165,12 +168,19 @@ export function createProductionDriverSearch({db,authenticate,locate,checkRegion
       const input=readBody(event);
       if(!input) return error(400,'INVALID_REQUEST','بيانات الطلب غير صالحة.');
       const stop=path==='/driver/stop-searching', start=path==='/driver/start-searching';
-      if(stop ? Object.keys(input).length!==0 : !coords(input)) {
+      const offerDeviceId=input.offerDeviceId??null;
+      if((offerDeviceId!==null&&!isOfferDeviceId(offerDeviceId))||
+          (stop ? Object.keys(input).some(field=>field!=='offerDeviceId') : !coords(input))) {
         return error(400,'INVALID_REQUEST','بيانات الموقع غير صالحة.');
       }
+      if(start&&process.env.DRIVER_APPROVED_PHOTO_REQUIRED==='true'&&!profile.approvedProfilePhotoUrl)
+        return error(403,'DRIVER_APPROVED_PHOTO_REQUIRED','ارفع صورة شخصية من شاشة المزيد وانتظر اعتمادها قبل بدء البحث.');
       if(start&&!driverApproved) return error(403,'DRIVER_NOT_VERIFIED','حسابك بانتظار موافقة الإدارة على استقبال الطلبات.');
       if(start&&!eligibility.eligible) return error(403,eligibility.code,'تحتاج المركبة أو الوثائق إلى مراجعة.');
       const state=await strongGet(db,tables.live,key)??{};
+      if(!start&&!busy(state)&&state.isSearching===true&&state.searchPushDeviceId&&state.searchPushDeviceId!==offerDeviceId) {
+        return error(409,'SEARCH_DEVICE_CHANGED','البحث نشط على جهاز آخر.');
+      }
       if(stop&&busy(state)) return error(400,'ACTIVE_ORDER','لا يمكن إيقاف البحث أثناء تنفيذ طلب نشط.');
       if(stop&&!state.isSearching&&state.status!=='available') {
         return response(200,{success:true,message:'البحث متوقف.',data:{stoppedAt:at,hadPendingOffer:false}});
@@ -186,7 +196,7 @@ export function createProductionDriverSearch({db,authenticate,locate,checkRegion
       let stopped=false;
       if(stop) {
         Object.assign(changes,{status:'offline',isSearching:false,isActive:false,searchStoppedAt:at,
-          currentWaveOfferId:null,stopReason:'manual_stop'});
+          currentWaveOfferId:null,searchPushDeviceId:null,stopReason:'manual_stop'});
       } else {
         const point={lat:input.lat,lng:input.lng};
         Object.assign(changes,point,{locationUpdatedAt:at});
@@ -207,11 +217,11 @@ export function createProductionDriverSearch({db,authenticate,locate,checkRegion
               home_region_id:profile.home_region_id??profile.work_region_id,
               region_mode:area!.id===profile.home_region_id?'home':'custom',
               searchStartedAt:state.isSearching&&state.searchStartedAt?state.searchStartedAt:at,
-              lastOnlineAt:at});
+              lastOnlineAt:at,searchPushDeviceId:offerDeviceId});
             if(!state.isSearching&&!busy(state)) changes.currentWaveOfferId=null;
           } else if(!allowed&&(state.isSearching===true||state.status==='available')){
             stopped=true;
-            Object.assign(changes,{status:'offline',isSearching:false,isActive:false,searchStoppedAt:at,
+            Object.assign(changes,{status:'offline',isSearching:false,isActive:false,searchStoppedAt:at,searchPushDeviceId:null,
               stopReason:!driverApproved?'DRIVER_NOT_VERIFIED':!eligibility.eligible?eligibility.code:permission.code});
           }
         } else if(id(input.orderId)&&input.orderId===state.currentOrderId &&
@@ -230,7 +240,7 @@ export function createProductionDriverSearch({db,authenticate,locate,checkRegion
         return name+'='+param;
       });
       const liveGuard=exactCheck(tables.live,key,state,['driverId','status','isActive','isSearching',
-        'currentOrderId','activeOrdersCount','currentWaveOfferId','locationUpdatedAt']);
+        'currentOrderId','activeOrdersCount','currentWaveOfferId','locationUpdatedAt','searchPushDeviceId']);
       await db.send(new TransactWriteCommand({TransactItems:[
         {ConditionCheck:{TableName:tables.deletion,Key:lifecycle,ConditionExpression:'attribute_not_exists(pk)'}},
         exactCheck(tables.profile,key,profile,['driverId','cognitoSub','status','registrationStatus','isActive',
@@ -240,6 +250,10 @@ export function createProductionDriverSearch({db,authenticate,locate,checkRegion
         ...(permission?.allowed?permission.guards:[]),
         updateChecked(liveGuard,'SET '+set.join(', '),names,values),
       ] as any}));
+      if (changes.tripLocation438 && publishTripPoint) {
+        try { await publishTripPoint(driverId,changes.tripLocation438.orderId); }
+        catch { console.warn('TRIP_POINT_BROADCAST_UNAVAILABLE'); }
+      }
       if(stop) return response(200,{success:true,message:'تم إيقاف البحث عن الطلبات.',data:{
         searchDuration:Math.max(0,Math.floor((actionTime-(Date.parse(state.searchStartedAt)||actionTime))/1000)),
         hadPendingOffer:Boolean(state.currentWaveOfferId),stoppedAt:at}});
@@ -273,7 +287,14 @@ export async function handler(event:Row) {
     const cognito=new CognitoIdentityProviderClient({maxAttempts:2});
     const regions=checkoutTables();
     const resolve=createDynamoRegionCoverage({db,tables:regions});
-    runtime=createProductionDriverSearch({db,authenticate:token=>authenticateFinancialIdentity(cognito,token,'DRIVER'),
+    const lambda=new LambdaClient({maxAttempts:1});
+    const target='arn:aws:lambda:us-east-1:746727375268:function:wizz-production-order-realtime-broadcast';
+    runtime=createProductionDriverSearch({db,
+      publishTripPoint:process.env.DRIVER_TRIP_BROADCAST==='true'?async (driverId,orderId)=>{
+        const invocation=await lambda.send(new InvokeCommand({FunctionName:target,InvocationType:'Event',
+          Payload:Buffer.from(JSON.stringify({source:'wizz.driver-location-438',schemaVersion:1,driverId,orderId}))}));
+        if (invocation.StatusCode!==202) throw Error('TRIP_BROADCAST_REJECTED');
+      }:undefined,authenticate:token=>authenticateFinancialIdentity(cognito,token,'DRIVER'),
       locate:async ({lat,lng})=>{
         const coverage=await resolve({latitude:lat,longitude:lng});
         if(!coverage) return null;

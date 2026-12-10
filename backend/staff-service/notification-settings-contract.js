@@ -14,7 +14,11 @@ async function route(ctx,actor,method,path,input){
  const assets=require('./notification-sound-assets');
  if(path===PATH+'/upload'&&method==='POST')return assets.upload(ctx,actor,input);
  const catalog=[...CATALOG,...await assets.list(ctx.db,ctx.table)];
- const result=await require('./operational-settings').route({...ctx,allowed:(p,k)=>p.scope?.allRegions===true&&ctx.allowed(p,k),settingsSpec:{pk:PK,validate:v=>validate(v,catalog),actionPrefix:'NOTIFICATION_SOUNDS'}},actor,method,path.replace(PATH,'/staff/settings/account-deletion'),input);
+ const canSaveDirect=(person,before,after)=>person.status==='ACTIVE'&&
+  person.roles?.includes('bootstrap_admin')&&ctx.allowed(person,'settings.change.approve')&&
+  before.merchantAcceptanceSeconds===after.merchantAcceptanceSeconds&&
+  before.merchantReminderSeconds===after.merchantReminderSeconds;
+ const result=await require('./operational-settings').route({...ctx,allowed:(p,k)=>p.scope?.allRegions===true&&ctx.allowed(p,k),settingsSpec:{pk:PK,validate:v=>validate(v,catalog),actionPrefix:'NOTIFICATION_SOUNDS',canSaveDirect}},actor,method,path.replace(PATH,'/staff/settings/account-deletion'),input);
  return {...result,catalog,effectiveFor:'NEW_ORDERS_AND_NEXT_DEVICE_SETTINGS_REFRESH'};
 }
 module.exports={PK,PATH,CATALOG,DEFAULTS,validate,route};

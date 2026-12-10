@@ -257,11 +257,59 @@ function createGateway({ db, verify, send, now = () => Math.floor(Date.now() / 1
   };
 }
 
-function createBroadcast({ db, send, streamArn, dispatchReady, forwardPerformance, forwardKitchen, now = () => Math.floor(Date.now() / 1000) }) {
+const phases=new Set(['picked_up','heading_to_customer','arrived_at_customer','on_the_way','out_for_delivery']);
+function tripSample(order,live,now=Date.now()){
+ if(!order||!live||!phases.has(order.status)||order.isDeleted||order.deletedAt||order.deletionRequestId||!order.driverId||live.driverId!==order.driverId||live.currentOrderId!==order.orderId)return null;
+ const p=live.tripLocation438,t=Date.parse(p?.observedAt),picked=Date.parse(order.pickedUpAt||order.pickedUpAtStoreAt||'');
+ if(!p||p.orderId!==order.orderId||!Number.isFinite(t)||now-t>60000||t>now+5000||Number.isFinite(picked)&&t<picked||![p.lat,p.lng,p.accuracy,p.heading].every(Number.isFinite)||Math.abs(p.lat)>90||Math.abs(p.lng)>180||p.accuracy<0||p.accuracy>100||p.heading<0||p.heading>=360)return null;
+ return {latitude:p.lat,longitude:p.lng,accuracy:p.accuracy,heading:p.heading,observedAt:p.observedAt};
+}
+
+function createTripBroadcast({db, send, now=Date.now}) {
+  return async event => {
+    if (Object.keys(event).sort().join(',') !== 'driverId,orderId,schemaVersion,source' ||
+        event.source !== 'wizz.driver-location-438' || event.schemaVersion !== 1 ||
+        !identifier(event.orderId) || !identifier(event.driverId)) throw Error('INTERNAL_TRACKING_EVENT_REQUIRED');
+    const order = await orderById(db,event.orderId);
+    if (!order || order.orderId!==event.orderId || order.driverId!==event.driverId ||
+        (order.assignedDriverId!=null && order.assignedDriverId!==event.driverId) ||
+        !identifier(order.userSub) || !matches({role:'customer',subjectId:order.userSub},order)) return {sent:0};
+    const live = await get(db,tables.driverLive,{driverId:event.driverId});
+    const location = tripSample(order,live,now());
+    if (!location || await get(db,tables.lifecycle,{pk:'ACCOUNT_LIFECYCLE#DRIVER#'+event.driverId,sk:'META'})) return {sent:0};
+    let cursor, sent=0;
+    do {
+      const page=await db.send(new QueryCommand({TableName:tables.connections,IndexName:'Audience',
+        KeyConditionExpression:'audience=:a',ExpressionAttributeValues:{':a':'CUSTOMER#'+order.userSub},
+        ExclusiveStartKey:cursor}));
+      for (const item of page.Items || []) {
+        const row=await get(db,tables.connections,{connectionId:item.connectionId});
+        if (!row?.isActive || row.unsubscribed || row.scope?.role!=='customer' ||
+            !await validScope(db,row.scope,Math.floor(now()/1000))) continue;
+        const latest=await orderById(db,event.orderId);
+        if (latest?.driverId!==event.driverId || (latest.assignedDriverId!=null && latest.assignedDriverId!==event.driverId) ||
+            !matches(row.scope,latest) || !tripSample(latest,live,now())) continue;
+        try {
+          await send(row.connectionId,{type:'driver_location',orderId:event.orderId,driverId:event.driverId,location});
+          sent++;
+        } catch(error) {
+          if (error.name!=='GoneException' && error.$metadata?.httpStatusCode!==410) throw error;
+          await db.send(new DeleteCommand({TableName:tables.connections,Key:{connectionId:row.connectionId}}));
+        }
+      }
+      cursor=page.LastEvaluatedKey;
+    } while(cursor);
+    return {sent};
+  };
+}
+
+function createBroadcast({ db, send, streamArn, dispatchReady, forwardPerformance, forwardKitchen, forwardActivity, forwardCustomerNotice, now = () => Math.floor(Date.now() / 1000) }) {
   return async ({ Records = [] }) => {
     const jobs = new Map();
     const performanceEvents = [];
     const kitchenEvents = [];
+    const activityOrders = new Set();
+    const customerNoticeOrders = new Set();
     for (const record of Records) {
       if (record.eventSource !== 'aws:dynamodb' || record.eventSourceARN !== streamArn ||
           !['INSERT','MODIFY'].includes(record.eventName)) continue;
@@ -270,6 +318,13 @@ function createBroadcast({ db, send, streamArn, dispatchReady, forwardPerformanc
       if (!identifier(next?.orderId) || next.PK !== 'ORDER#' + next.orderId || next.SK !== 'META' ||
           typeof next.status !== 'string') continue;
       if (forwardPerformance) performanceEvents.push(record);
+      if (forwardCustomerNotice && (!previous || previous.status !== next.status ||
+          previous.returnStatus !== next.returnStatus)) customerNoticeOrders.add(next.orderId);
+      if (forwardActivity && (!previous || previous.status !== next.status ||
+          previous.returnStatus !== next.returnStatus ||
+          previous.estimatedDeliveryTime !== next.estimatedDeliveryTime)) {
+        activityOrders.add(next.orderId);
+      }
       if (forwardKitchen) {
         const fields = ['PK', 'SK', 'businessId', 'storeId', 'merchantId'];
         const project = image => Object.fromEntries(fields.filter(key => image?.[key] !== undefined).map(key => [key, image[key]]));
@@ -277,17 +332,21 @@ function createBroadcast({ db, send, streamArn, dispatchReady, forwardPerformanc
           eventName: record.eventName, dynamodb: { NewImage: project(record.dynamodb.NewImage),
             OldImage: project(record.dynamodb.OldImage), SequenceNumber: record.dynamodb.SequenceNumber } });
       }
-      if (dispatchReady && record.eventName === 'MODIFY' && previous &&
-          next.status === 'ready_for_pickup' && previous.status !== 'ready_for_pickup' &&
-          previous.orderStatus !== 'ready_for_pickup' && next.deliveryJobId == null) {
+      const enteredCancellationReview=previous?.exceptionCancellation?.state!=='REQUESTED'&&
+        next.exceptionCancellation?.state==='REQUESTED';
+      const resumedAfterReview=previous?.exceptionCancellation?.state==='REQUESTED'&&
+        next.exceptionCancellation?.state==='DECLINED';
+      const becameReady=next.status==='ready_for_pickup'&&next.deliveryJobId==null&&
+        (resumedAfterReview||(previous?.status!=='ready_for_pickup'&&previous?.orderStatus!=='ready_for_pickup'));
+      if (dispatchReady && record.eventName === 'MODIFY' && previous && (enteredCancellationReview||becameReady)) {
         const fields = ['PK','SK','orderId','status','orderStatus','storeId','businessId',
-          'financialSearch','deliveryJobId','financialRelease','excludedDrivers'];
+          'financialSearch','deliveryJobId','financialRelease','excludedDrivers','exceptionCancellation'];
         const NewImage = Object.fromEntries(fields.filter(key => record.dynamodb.NewImage[key] !== undefined)
           .map(key => [key, record.dynamodb.NewImage[key]]));
         for (const field of ['financialSnapshot','commercialPricing']) {
           if (next[field] != null) NewImage[field] = { BOOL: true };
         }
-        const OldImage = Object.fromEntries(['status','orderStatus'].filter(key => record.dynamodb.OldImage[key] !== undefined)
+        const OldImage = Object.fromEntries(['status','orderStatus','exceptionCancellation'].filter(key => record.dynamodb.OldImage[key] !== undefined)
           .map(key => [key, record.dynamodb.OldImage[key]]));
         await dispatchReady({ eventSource: record.eventSource, eventSourceARN: record.eventSourceARN,
           eventName: record.eventName, eventID: record.eventID,
@@ -334,6 +393,8 @@ function createBroadcast({ db, send, streamArn, dispatchReady, forwardPerformanc
       }
     }
     if (kitchenEvents.length) await forwardKitchen(kitchenEvents);
+    for (const orderId of activityOrders) await forwardActivity(orderId);
+    for (const orderId of customerNoticeOrders) await forwardCustomerNotice(orderId);
     return { orders: jobs.size, sent };
   };
 }
@@ -351,12 +412,16 @@ function dependencies() {
   };
 }
 
-let gateway, broadcast;
+let gateway, broadcast, tripBroadcast;
 exports.gateway = event => {
   gateway ??= createGateway({ ...dependencies(), verify: createVerifier(new CognitoIdentityProviderClient({ maxAttempts: 2 })) });
   return gateway(event);
 };
 exports.broadcast = event => {
+  if (event?.source==='wizz.driver-location-438') {
+    tripBroadcast ??= createTripBroadcast(dependencies());
+    return tripBroadcast(event);
+  }
   const streamArn = process.env.ORDER_STREAM_ARN;
   if (!/^arn:aws:dynamodb:us-east-1:746727375268:table\/wizz-production-Orders\/stream\/[\w.:-]+$/.test(streamArn || '')) {
     throw Error('REALTIME_STREAM_NOT_CONFIGURED');
@@ -373,8 +438,16 @@ exports.broadcast = event => {
   if (kitchenArn && kitchenArn !== 'arn:aws:lambda:us-east-1:746727375268:function:wizz-production-hosted-kitchen-projection') {
     throw Error('KITCHEN_PROJECTION_NOT_CONFIGURED');
   }
+  const activityArn=process.env.PRODUCTION_LIVE_ACTIVITY_WORKER_ARN;
+  if (activityArn && activityArn !== 'arn:aws:lambda:us-east-1:746727375268:function:wizz-production-live-activity-worker') {
+    throw Error('LIVE_ACTIVITY_WORKER_NOT_CONFIGURED');
+  }
+  const noticeArn=process.env.PRODUCTION_CUSTOMER_ORDER_NOTICES_ARN;
+  if (noticeArn && noticeArn !== 'arn:aws:lambda:us-east-1:746727375268:function:wizz-production-customer-order-notices') {
+    throw Error('CUSTOMER_ORDER_NOTICES_NOT_CONFIGURED');
+  }
   if (!broadcast) {
-    const lambda=(workerArn || collectorArn || kitchenArn) ? new LambdaClient({ maxAttempts: 2 }) : null;
+    const lambda=(workerArn || collectorArn || kitchenArn || activityArn || noticeArn) ? new LambdaClient({ maxAttempts: 2 }) : null;
     const dispatchReady=workerArn ? async record => {
       const invocation=await lambda.send(new InvokeCommand({ FunctionName: workerArn, InvocationType: 'Event',
         Payload: Buffer.from(JSON.stringify({ Records: [record] })) }));
@@ -387,9 +460,22 @@ exports.broadcast = event => {
         Payload: Buffer.from(JSON.stringify({ Records })) }));
       if(result.StatusCode!==202||result.FunctionError)throw Error('KITCHEN_PROJECTION_INVOCATION_FAILED');
     } : undefined;
-    broadcast=createBroadcast({ ...dependencies(), streamArn, dispatchReady, forwardPerformance, forwardKitchen });
+    const forwardActivity=activityArn ? async orderId => {
+      const result=await lambda.send(new InvokeCommand({ FunctionName: activityArn, InvocationType:'Event',
+        Payload: Buffer.from(JSON.stringify({source:'wizz.production-order-live-activity',orderId})) }));
+      if(result.StatusCode!==202 || result.FunctionError)throw Error('LIVE_ACTIVITY_WORKER_INVOCATION_FAILED');
+    } : undefined;
+    const forwardCustomerNotice=noticeArn ? async orderId => {
+      const result=await lambda.send(new InvokeCommand({FunctionName:noticeArn,InvocationType:'Event',
+        Payload:Buffer.from(JSON.stringify({source:'wizz.production-customer-order-status',schemaVersion:1,orderId}))}));
+      if(result.StatusCode!==202 || result.FunctionError)throw Error('CUSTOMER_ORDER_NOTICE_INVOCATION_FAILED');
+    } : undefined;
+    broadcast=createBroadcast({ ...dependencies(), streamArn, dispatchReady, forwardPerformance, forwardKitchen,
+      forwardActivity, forwardCustomerNotice });
   }
   return broadcast(event);
 };
 exports.createGateway = createGateway;
 exports.createBroadcast = createBroadcast;
+
+exports.createTripBroadcast = createTripBroadcast;

@@ -144,6 +144,10 @@
           {
             "AttributeName": "status",
             "AttributeType": "S"
+          },
+          {
+            "AttributeName": "state",
+            "AttributeType": "S"
           }
         ],
         "KeySchema": [
@@ -204,6 +208,19 @@
             ],
             "Projection": {
               "ProjectionType": "KEYS_ONLY"
+            }
+          },
+          {
+            "IndexName": "DispatchRecoveryRestartState",
+            "KeySchema": [
+              {
+                "AttributeName": "state",
+                "KeyType": "HASH"
+              }
+            ],
+            "Projection": {
+              "ProjectionType": "INCLUDE",
+              "NonKeyAttributes": ["kind"]
             }
           }
         ],

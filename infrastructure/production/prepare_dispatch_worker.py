@@ -46,6 +46,7 @@ def build(include_performance=False):
         'Holds': ((), ('GetItem','ConditionCheckItem')),
         'OrderConnections': ((), ('GetItem',)),
         'PushDeviceTokens': ((), ('GetItem',)),
+        'WalletNotifications': (('DRIVER_INBOX#*',), ('PutItem',)),
     }
     bindings = json.loads((ROOT/'wallet-identity-bindings.json').read_text())['identities']
     statements = [
@@ -55,6 +56,10 @@ def build(include_performance=False):
             sub('arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/' + bindings['driver']['poolId'])),
         *[dynamodb(name,action,keys) for name,(keys,actions) in rules.items() for action in actions],
         allow('dynamodb:Query',table('PushDeviceTokens/index/SubjectIdIndex')),
+        allow('dynamodb:Query', [
+            table('DispatchJobs/index/DispatchReviewStatus340'),
+            table('DispatchJobs/index/DispatchRecoveryRestartState'),
+        ]),
         allow('execute-api:ManageConnections',
             sub('arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:9plheg8f1h/production/POST/@connections/*')),
         allow('secretsmanager:GetSecretValue',[ref('MapboxProductionSecretArn'),ref('FirebaseProductionSecretArn')]),
@@ -79,6 +84,7 @@ def build(include_performance=False):
         'PINNED_FINANCIAL_PUSH_MODE':'REQUIRED','PINNED_DISPATCH_ACCOUNT_ID':ACCOUNT,
         'DRIVER_WORK_REGION_ENFORCE':'true','DRIVER_VEHICLE_REGISTRY_ENFORCE':'true',
         'PUSH_TOKENS_TABLE':'wizz-production-PushDeviceTokens',
+        'DRIVER_INBOX_TABLE':'wizz-production-WalletNotifications',
         'REALTIME_MANAGEMENT_URL':'https://9plheg8f1h.execute-api.us-east-1.amazonaws.com/production',
         'FINANCIAL_ROUTING_SECRET_ARN':ref('MapboxProductionSecretArn'),
         'FIREBASE_ADMIN_SA_SECRET_ID':ref('FirebaseProductionSecretArn'),
@@ -86,6 +92,7 @@ def build(include_performance=False):
         'FIREBASE_PRODUCTION_SERVICE_ACCOUNT_EMAIL':ref('FirebaseProductionServiceAccountEmail'),
         'PRODUCTION_ORDERS_STREAM_ARN':ref('OrdersStreamArn'),
         'PRODUCTION_DISPATCH_RULE_ARN':sub('arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/'+NAME),
+        'DISPATCH_RECOVERY_INDEX_MODE':ref('DispatchRecoveryMode'),
     })
     if include_performance:
         env.update(DRIVER_PERFORMANCE_TABLE='wizz-production-DriverPerformanceSnapshots',
@@ -115,6 +122,7 @@ def build(include_performance=False):
         'Parameters': {
             'ArtifactKey':{'Type':'String','AllowedPattern':'dispatch-worker/[a-f0-9]{64}[.]zip'},
             'ArtifactVersion':{'Type':'String','MinLength':1},
+            'DispatchRecoveryMode':{'Type':'String','Default':'OFF','AllowedValues':['OFF','COMPARE','INDEXED']},
             'OrdersStreamArn':{'Type':'String','AllowedPattern':
                 r'arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-Orders/stream/[A-Za-z0-9_.:-]+'},
             'MapboxProductionSecretArn':{'Type':'String','AllowedPattern':

@@ -16,6 +16,14 @@
     "ArtifactVersion": {
       "Type": "String",
       "MinLength": 1
+    },
+    "ProfileApiEnabled": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "false",
+        "true"
+      ]
     }
   },
   "Rules": {
@@ -251,11 +259,36 @@
                   "Condition": {
                     "ForAllValues:StringLike": {
                       "dynamodb:LeadingKeys": [
-                        "HOME_DISCOVERY"
+                        "HOME_DISCOVERY",
+                        "OPERATIONAL_SETTINGS#ORDER_RECEPTION"
                       ]
                     },
                     "Null": {
                       "dynamodb:LeadingKeys": "false"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:PutItem"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/wizz-production-WalletLifecycle"
+                    }
+                  ],
+                  "Condition": {
+                    "ForAllValues:StringLike": {
+                      "dynamodb:LeadingKeys": [
+                        "MERCHANT_RESUME#*"
+                      ]
+                    },
+                    "Null": {
+                      "dynamodb:LeadingKeys": "false"
+                    },
+                    "StringEquals": {
+                      "dynamodb:EnclosingOperation": "TransactWriteItems"
                     }
                   }
                 },
@@ -426,6 +459,7 @@
           "Variables": {
             "ENVIRONMENT": "production",
             "PLATFORM_ENVIRONMENT": "production",
+            "MERCHANT_RESPONSE_MODE": "REQUIRED",
             "MERCHANT_PLATFORM_TABLE": "wizz-production-MerchantPlatform",
             "PRODUCTS_TABLE": "wizz-production-Products",
             "CATEGORIES_TABLE": "wizz-production-MenuCategories",

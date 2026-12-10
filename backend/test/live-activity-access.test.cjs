@@ -36,3 +36,29 @@ test('arrival content uses canonical timestamps without inventing a fixed ETA',(
 });
 
 test('assigned activity ignores historical search exhaustion and displays the current arrival window',()=>{const c=content({status:'assigned',driverId:'driver',financialSearch:{status:'no_driver_available'},deliveryEstimate:{latestAt:'2026-10-19T20:00:00.000Z'}},Date.parse('2026-10-19T19:00:00Z'));assert.notEqual(c.etaText,'بانتظار سائق');assert.equal(c.statusLabel,'تم تعيين سائق');assert.ok(c.arrivalLatestEpoch);});
+
+test('production activity reads only production records and fences account closure', async () => {
+  const f = fixture();
+  const order = {
+    orderId:'test-order',userId:'customer-1',userSub:'customer-1',status:'preparing',
+  };
+  const tables = [];
+  let closing = false;
+  const args = {...f,env:{ENVIRONMENT:'production',AWS_REGION:'us-east-1'},
+    db:{send:async ({input})=>{
+      tables.push(input.TableName);
+      switch(input.TableName) {
+        case 'wizz-production-Orders': return {Item:order};
+        case 'wizz-production-AccountDeletion': return closing?{Item:{pk:input.Key.pk}}:{};
+        case 'wizz-production-Customers': return {Item:{userId:'customer-1',isActive:true}};
+        default: assert.fail(input.TableName);
+      }
+    }},
+  };
+  const result = await authorize(args);
+  assert.deepEqual(tables,['wizz-production-Orders','wizz-production-AccountDeletion','wizz-production-Customers']);
+  assert.equal(result.guards.length,3);
+  await assert.rejects(authorize({...args,body:{...f.body,guestToken:'guest'}}),{status:403});
+  closing = true;
+  await assert.rejects(authorize(args),{status:403});
+});

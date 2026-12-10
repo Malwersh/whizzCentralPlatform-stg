@@ -91,3 +91,6 @@
   .slide-editor-media { order: -1; }
   .home-tabs button { font-size: .88rem; padding-inline: .65rem; }
 }
+
+.topic-checklist { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; max-height: 230px; overflow: auto; }
+.topic-checklist label { display: flex; align-items: center; gap: 7px; }

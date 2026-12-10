@@ -20,11 +20,11 @@ test('financial runtime rejects disabled or foreign schedules before creating SD
   process.env.DISPATCH_HOST_ACCOUNT_ID='other';await assert.rejects(runHostedFinancialWave({orderId:'o',assignmentId:'a',cycleId:'c'},async()=>{},'worker'),/FINANCIAL_HOST_DISABLED/);
  }finally{process.env=saved;}
 });
-async function setup(){
+async function setup(recovery){
  const f=await fixture();await f.create();const send=f.db.send;f.scans=[];f.scan=()=>({Items:[{orderId:'order1',SK:'METADATA'}]});
  f.db.send=async c=>{if(c instanceof ScanCommand){f.scans.push(c.input);return f.scan(c.input);}return send(c);};
  f.calls=[];f.remaining=60000;f.start=async s=>{f.calls.push(s);return f.execute();};
- f.host=host({db:f.db,now:()=>f.time,mode:'REQUIRED',enableDeliveryFunding:true,remainingMs:()=>f.remaining,start:s=>f.start(s)});
+ f.host=host({db:f.db,now:()=>f.time,mode:'REQUIRED',enableDeliveryFunding:true,remainingMs:()=>f.remaining,start:s=>f.start(s),recovery});
  f.refresh=()=>{for(const id of ['driver1','driver2'])f.get('WizzDriverLiveState_staging',{driverId:id}).locationUpdatedAt=new Date(f.time).toISOString();};
  return f;
 }
@@ -78,4 +78,71 @@ test('financial tick crosses empty historical pages in one bounded pass without 
 test('financial history scanning is bounded and retains continuation',async()=>{
  const f=await setup();let pages=0;f.scan=()=>({Items:[],LastEvaluatedKey:{orderId:'history'+(++pages),SK:'META'}});
  const r=await f.host.tick('bounded');assert.equal(pages,20);assert.equal(r.hasContinuation,true);assert.equal(f.calls.length,0);
+});
+
+test('recovery comparison processes the scanned job when indexed results differ',async()=>{
+ const f=await setup({mode:'COMPARE',read:async()=>[]});
+ assert.equal((await f.host.tick('compare')).processed,1);
+ assert.equal(f.scans.length,1);
+ assert.equal(f.out.length,2);
+});
+
+test('indexed recovery resumes through a fresh scan when time is insufficient',async()=>{
+ const f=await setup({mode:'INDEXED',read:async()=>[{orderId:'order1',SK:'METADATA'}]});
+ if(Math.floor(f.time/60000)%15===0)f.time+=60000;
+ f.refresh();f.remaining=1000;
+ assert.equal((await f.host.tick('shortIndex')).complete,false);
+ assert.equal(f.scans.length,0);
+ const saved=f.get('WizzDispatchJobs_staging',checkpoint);
+ assert.equal(saved.indexRecoveryNeedsScan,true);
+ assert.equal(saved.cursor,null);
+ f.remaining=60000;
+ assert.equal((await f.host.tick('scanRetry')).processed,1);
+ assert.equal(f.scans.length,1);
+ assert.equal(f.out.length,2);
+});
+
+test('indexed recovery scans on index errors and on the reconciliation minute',async()=>{
+ let calls=0;
+ const f=await setup({mode:'INDEXED',read:async()=>{
+  calls++;
+  throw Error('index unavailable');
+ }});
+ f.time=Math.floor(f.time/900000)*900000+60000;
+ f.refresh();
+ assert.equal((await f.host.tick('indexError')).processed,1);
+ assert.equal(calls,1);
+ assert.equal(f.scans.length,1);
+ f.time+=840000;
+ f.refresh();
+ await f.host.tick('scheduledReconciliation');
+ assert.equal(calls,1);
+ assert.equal(f.scans.length,2);
+});
+
+test('production candidate reader verifies current job and restart rows against stale index entries',async()=>{
+ const {productionDispatchRecovery}=require('../dist/productionDispatchRecovery');
+ const {GetCommand,QueryCommand}=require('@aws-sdk/lib-dynamodb');
+ const table='wizz-production-DispatchJobs';
+ const active={orderId:'order1',SK:'METADATA'};
+ const old={orderId:'order2',SK:'METADATA'};
+ const restart={orderId:'order3',SK:'DISPATCH_RESTART#one'};
+ const db={send:async command=>{
+  assert.equal(command.input.TableName,table);
+  if(command instanceof QueryCommand) {
+   const {IndexName,ExpressionAttributeValues:v}=command.input;
+   if(IndexName==='DispatchReviewStatus340')return {Items:[active,old]};
+   assert.equal(IndexName,'DispatchRecoveryRestartState');
+   assert.equal(v[':kind'],'DISPATCH_RESTART_START');
+   return {Items:[restart]};
+  }
+  assert.ok(command instanceof GetCommand);
+  assert.equal(command.input.ConsistentRead,true);
+  const key=command.input.Key;
+  if(key.orderId==='order1')return {Item:{...active,status:'searching',dispatchCycle:{}}};
+  if(key.orderId==='order2')return {Item:{...old,status:'completed',dispatchCycle:{}}};
+  return {Item:{...restart,kind:'DISPATCH_RESTART_START',state:'STARTING'}};
+ }};
+ assert.equal(productionDispatchRecovery(db,'WizzDispatchJobs_staging','INDEXED'),undefined);
+ assert.deepEqual(await productionDispatchRecovery(db,table,'COMPARE').read(),[active,restart]);
 });

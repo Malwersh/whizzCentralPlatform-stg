@@ -15,7 +15,9 @@ async function route(ctx,actor,method,path,input){
   await require('../driver-performance-projection/policy-guard').assertCutoverReady({db:ctx.db,GetCommand,values:request?input?.values:change?.values,production:ctx.table==='wizz-production-PlatformStaff'});
   if(approve&&current?.values?.dispatch&&!change?.values?.dispatch)throw Object.assign(Error('DISPATCH_POLICY_REQUIRED'),{status:409});
  }
- const result=await require('./operational-settings').route({...ctx,allowed:(person,permission)=>person.scope?.allRegions===true&&ctx.allowed(person,permission),settingsSpec:{pk:PK,validate,actionPrefix:'DELIVERY_OPERATIONS'}},actor,method,path.replace(PATH,'/staff/settings/account-deletion'),input);
+ const canApproveOwn=person=>person.status==='ACTIVE'&&person.roles?.includes('bootstrap_admin')===true;
+ // The staff API has already validated the active session. Delivery changes can take time to review.
+ const result=await require('./operational-settings').route({...ctx,allowed:(person,permission)=>person.scope?.allRegions===true&&ctx.allowed(person,permission),settingsSpec:{pk:PK,validate,actionPrefix:'DELIVERY_OPERATIONS',requiresRecentAuth:false,canApproveOwn}},actor,method,path.replace(PATH,'/staff/settings/account-deletion'),input);
  return {...result,requiresDispatchEditor:!!result.current?.values?.dispatch,dispatchSchemaVersion:2,limits,effectiveFor:'NEW_QUOTES_OFFERS_AND_SEARCH_WINDOWS',activationManagedSeparately:true};
 }
 module.exports={PK,PATH,limits,validate,route};

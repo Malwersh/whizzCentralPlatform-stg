@@ -48,3 +48,43 @@ test('foreign, expired and pre-cutover sockets receive no offer but canonical pu
   const f=await setup();f.put('WizzUser_websocket_connections_staging',{connectionId:'connection',identityScope346:scope});await f.send('driver1',f.message);assert.equal(f.sockets.length,0);assert.equal(f.pushes.length,1);assert.equal(f.saved().financialDeliveryAck.websocketUnavailable,true);
  }
 });
+
+test('cancellation review blocks existing offers, prevents acceptance and resumes in a new cycle after refusal',async()=>{
+ const f=await setup(),initial=f.job().dispatchJobId,offer=f.selector('driver1'),funds=f.funding();
+ f.order().exceptionCancellation={state:'REQUESTED',requestId:'cancel-1',caseId:'case-1'};
+ await assert.rejects(f.send('driver1',f.message),/DRIVER_OFFER_ORDER_UNAVAILABLE/);
+ await assert.rejects(f.service('driver1').accept(offer),/DRIVER_OFFER_ORDER_UNAVAILABLE/);
+ assert.equal(f.sockets.length+f.pushes.length,0);
+ const paused=await f.coordinator.plan({orderId:'order1',assignmentId:initial,source:'TIMEOUT'});
+ assert.equal(paused.reason,'ORDER_CANCELLATION_PENDING');
+ const {dismissCancellationOffers}=require('../dist/dispatchCancellationOffers');
+ const closed=[];
+ assert.equal(await dismissCancellationOffers({
+  db:f.db,orderId:'order1',now:()=>f.time,postSocket:async (connection,message)=>closed.push({connection,message}),
+ }),true);
+ assert.deepEqual(closed.map(row=>row.message.offerId),[offer.offerId]);
+ assert.equal(closed[0].message.type,'offer_no_longer_available');
+ assert.equal(closed[0].message.cycleId,f.job().dispatchCycle.id);
+
+ f.time+=1000;
+ f.order().exceptionCancellation.state='DECLINED';
+ f.order().dispatchOfferBlockedThrough=new Date(f.time).toISOString();
+ await assert.rejects(f.service('driver1').accept(offer),/CONFLICT/);
+ f.time+=1;
+ const replacement=await f.coordinator.resumeAfterCancellation('order1',initial);
+ assert.notEqual(replacement.assignmentId,initial);
+ assert.equal(f.job().currentWaveNumber,0);
+ assert.equal(f.order().deliveryJobId,replacement.assignmentId);
+ const plan=await f.coordinator.plan({orderId:'order1',assignmentId:replacement.assignmentId,source:'TIMEOUT'});
+ assert.equal(plan.waveNumber,1);
+ assert.equal(f.funding(),funds);
+});
+test('missing device registration never counts as push delivery even after socket delivery succeeds',async()=>{
+ const f=await setup();
+ f.push=async ref=>({statusCode:200,body:JSON.stringify({...ref,eventId:ref.offerId,success:false,skipped:'NO_ACTIVE_DEVICE',successCount:0})});
+ await f.send('driver1',f.message);
+ const ack=f.saved().financialDeliveryAck;
+ assert.equal(ack.websocketAccepted,true);
+ assert.equal(ack.pushAccepted,false);
+ assert.equal(ack.pushUnavailable,true);
+});

@@ -8,6 +8,10 @@ const {identities:{customer}}=require('./wallet-identity-bindings.json');
 const {accountGuard}=require('../../../wizzuser-stg/backend/src/functions/create-order/account-guard');
 const {visible}=require('../../../wizzuser-stg/backend/src/production/branch-menu-catalog');
 
+const {promotionConsent,notificationView,fenceNotificationSnapshot} =
+  require('../../../wizzuser-stg/backend/src/functions/shared/customer-promotion-consent-449');
+const profilePath='/users/{user_id}/profile';
+const storefrontApiId='z3u67eqlm7';
 const list='/users/{user_id}/favorites';
 const remove=list+'/{favorite_id}';
 const status=list+'/check/{business_id}';
@@ -63,8 +67,9 @@ function createHandler({db,getUser,apiId,now=()=>new Date()}){
 
   return async event=>{
     try {
-      const methods=paths.get(event?.resource);
-      if(event?.requestContext?.stage!=='production'||event.requestContext.apiId!==apiId||!methods)
+      const profileRoute=event?.resource===profilePath;
+      const methods=profileRoute?['GET','PUT']:paths.get(event?.resource);
+      if(event?.requestContext?.stage!=='production'||event.requestContext.apiId!==(profileRoute?storefrontApiId:apiId)||!methods)
         throw fail(404,'NOT_FOUND','الخدمة غير موجودة.');
       if(!methods.includes(event.httpMethod))throw fail(405,'METHOD_NOT_ALLOWED','الإجراء غير متاح.');
       const owner=event.pathParameters?.user_id;
@@ -72,10 +77,11 @@ function createHandler({db,getUser,apiId,now=()=>new Date()}){
       const tokens=Object.entries(event.headers??{}).filter(([name])=>name.toLowerCase()==='authorization');
       if(tokens.length!==1||typeof tokens[0][1]!=='string'||tokens[0][1].length>8200)
         throw fail(401,'AUTH_REQUIRED','يجب تسجيل الدخول أولاً.');
+      let accountProfile;
       const actor=await accountGuard({event:{headers:{Authorization:tokens[0][1]}},userId:owner,
         pool:customer.poolId,clientId:customer.clientId,profilesTable:tables.customers,getUser,
         getProfile:async userId=>{
-          const profile=await get(tables.customers,{userId});
+          const profile=accountProfile=await get(tables.customers,{userId});
           return profile?.isDeleted||profile?.deletedAt||profile?.deletionRequestId?null:profile;
         }});
       const lifeKey={pk:'ACCOUNT_LIFECYCLE#CUSTOMER#'+actor.sub,sk:'META'};
@@ -88,6 +94,61 @@ function createHandler({db,getUser,apiId,now=()=>new Date()}){
       const write=operation=>db.send(new TransactWriteCommand({TransactItems:[
         actor.condition,{ConditionCheck:{TableName:tables.lifecycle,Key:lifeKey,ConditionExpression:'attribute_not_exists(pk)'}},operation,
       ]}));
+      if(profileRoute){
+        const view=row=>({
+          id:owner,name:display(row.name,row.full_name,row.fullName),email:row.email,
+          phone:display(row.phone,row.phoneNumber,row.phone_number),birthdate:row.birth_date??row.birthdate,
+          gender:row.gender,marketing_consent:promotionConsent(row),
+          newsletter_subscription:row.newsletter_subscription===true,
+          notification_settings:notificationView(row),
+          language_preference:row.language_preference,country_preference:row.country_preference,
+        });
+        if(event.httpMethod==='GET')return reply(200,{success:true,data:view(accountProfile)});
+        let input;
+        try {
+          if(event.isBase64Encoded||typeof event.body!=='string'||Buffer.byteLength(event.body)>4096)throw Error();
+          input=JSON.parse(event.body);
+        } catch {throw invalid();}
+        const allowed=new Set(['name','gender','birth_date','birthdate','marketing_consent','newsletter_subscription']);
+        if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length===0||
+            Object.keys(input).some(key=>!allowed.has(key))||
+            (Object.hasOwn(input,'birth_date')&&Object.hasOwn(input,'birthdate')))throw invalid();
+        const updates={};
+        for(const [field,value] of Object.entries(input)){
+          const key=field==='birthdate'?'birth_date':field;
+          if(key==='marketing_consent'||key==='newsletter_subscription'){
+            if(typeof value!=='boolean')throw invalid();
+            updates[key]=value;
+          }else{
+            if(key==='birth_date'&&value==='')continue;
+            if(typeof value!=='string'||!value.trim()||value.length>150)throw invalid();
+            if(key==='birth_date'){
+              const date=new Date(value+'T00:00:00Z');
+              if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(date.getTime())||
+                  date.toISOString().slice(0,10)!==value||date>now())throw invalid();
+            }
+            updates[key]=value.trim();
+          }
+        }
+        if(Object.keys(updates).length===0)throw invalid();
+        if(Object.hasOwn(updates,'marketing_consent')){
+          updates.notification_settings={...notificationView(accountProfile),
+            promotion_notifications:updates.marketing_consent};
+          fenceNotificationSnapshot(fence,accountProfile);
+        }
+        updates.updated_at=now().toISOString();
+        const names={...fence.ExpressionAttributeNames},values={...fence.ExpressionAttributeValues};
+        const assignments=Object.entries(updates).map(([key,value],index)=>{
+          names['#p'+index]=key;values[':p'+index]=value;
+          return '#p'+index+' = :p'+index;
+        });
+        await db.send(new TransactWriteCommand({TransactItems:[
+          {ConditionCheck:{TableName:tables.lifecycle,Key:lifeKey,ConditionExpression:'attribute_not_exists(pk)'}},
+          {Update:{TableName:tables.customers,Key:{userId:owner},ConditionExpression:fence.ConditionExpression,
+            UpdateExpression:'SET '+assignments.join(', '),ExpressionAttributeNames:names,ExpressionAttributeValues:values}},
+        ]}));
+        return reply(200,{success:true,data:view({...accountProfile,...updates})});
+      }
       if(event.resource===remove){
         const favoriteId=event.pathParameters?.favorite_id;
         if(!id(favoriteId)||!favoriteId.startsWith('fav_'))throw invalid();
@@ -138,13 +199,14 @@ function createHandler({db,getUser,apiId,now=()=>new Date()}){
       }
       return reply(201,{success:true,message:'تم إضافة المطعم إلى المفضلة.',data:dto(item)});
     } catch(error) {
+      if(error?.name==='TransactionCanceledException'&&event?.resource===profilePath)return reply(409,{success:false,code:'PROFILE_CHANGED',message:'تغيرت معلومات الحساب. حدّث الصفحة.'});
       if(error?.name==='TransactionCanceledException')return reply(409,{success:false,code:'FAVORITE_CHANGED',message:'تغيرت المفضلة أو حالة الحساب. حدّث القائمة.'});
       const code=error?.statusCode||503;
       if(code>=500)console.error('Favorites request unavailable',{name:error?.name});
       const message=error?.code==='AUTH_REQUIRED'?'يجب تسجيل الدخول أولاً.':
-        error?.code==='ACCOUNT_MISMATCH'?'المفضلة تخص حسابًا آخر.':
+        error?.code==='ACCOUNT_MISMATCH'?'البيانات تخص حسابًا آخر.':
         error?.code==='ACCOUNT_UNAVAILABLE'?'الحساب غير متاح.':
-        code>=500?'تعذر تحديث المفضلة. أعد المحاولة.':error.message;
+        code>=500?(event?.resource===profilePath?'تعذر تحديث معلومات الحساب.':'تعذر تحديث المفضلة. أعد المحاولة.'):error.message;
       return reply(code,{success:false,code:error?.code||'FAVORITES_UNAVAILABLE',message});
     }
   };

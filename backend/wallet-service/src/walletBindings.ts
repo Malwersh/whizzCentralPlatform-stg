@@ -45,7 +45,9 @@ export function merchantFinancialBindings(env: NodeJS.ProcessEnv = process.env) 
   const result = {
     merchants: resolve('MERCHANTS_TABLE', 'WhizzMerchants_Businesses'),
     deletion: resolve('ACCOUNT_DELETION_TABLE', 'staging-AccountDeletion'),
-    sessions: resolve('MERCHANT_PLATFORM_TABLE', 'staging-MerchantPlatform'),
+    sessions: production
+      ? 'wizz-production-MerchantFinancialSessions'
+      : resolve('MERCHANT_PLATFORM_TABLE', 'staging-MerchantPlatform'),
   };
   if (production && new Set(Object.values(result)).size !== 3) {
     throw new Error('WALLET_BINDING_NOT_CONFIGURED: DISTINCT_OWNER_TABLES');
@@ -180,4 +182,27 @@ export function financialDispatchTables(env: NodeJS.ProcessEnv = process.env) {
     throw new Error('WALLET_BINDING_NOT_CONFIGURED: DISTINCT_DISPATCH_TABLES');
   }
   return { ...tables, ...dispatch };
+}
+
+
+export function driverCashPayoutTables(env: NodeJS.ProcessEnv = process.env) {
+  if (!isFinancialOrderProduction(env)) return {
+    platform:'staging-MerchantPlatform', wallets:'staging-Wallets', ledger:'staging-LedgerEntries',
+    holds:'staging-Holds', topups:'staging-TopupRequests', idempotency:'staging-IdempotencyKeys',
+    audit:'staging-AuditLog', drivers:'WhizzDrivers_staging', deletion:'staging-AccountDeletion',
+    notifications:'staging-WalletNotifications',
+  };
+  const {tables}=walletBindings({...env,ENVIRONMENT:'production'});
+  const scoped = (name: string, expected: string) => {
+    if (env[name] !== expected) throw Error('DRIVER_PAYOUT_BINDING_NOT_CONFIGURED: '+name);
+    return expected;
+  };
+  return {
+    platform:scoped('MERCHANT_PLATFORM_TABLE','wizz-production-MerchantPlatform'),
+    wallets:tables.WALLETS,ledger:tables.LEDGER,holds:tables.HOLDS,topups:tables.TOPUP_REQUESTS,
+    idempotency:tables.IDEMPOTENCY_KEYS,audit:tables.AUDIT_LOG,
+    drivers:scoped('DRIVERS_TABLE','wizz-production-Drivers'),
+    deletion:scoped('ACCOUNT_DELETION_TABLE','wizz-production-AccountDeletion'),
+    notifications:scoped('WALLET_NOTIFICATIONS_TABLE','wizz-production-WalletNotifications'),
+  };
 }

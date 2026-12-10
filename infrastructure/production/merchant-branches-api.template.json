@@ -226,6 +226,19 @@
                   "Resource": {
                     "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/wizz-production-RegionsDerived/index/active-regions-index"
                   }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "geo-places:Suggest",
+                    "geo-places:GetPlace"
+                  ],
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:RequestedRegion": "us-east-1"
+                    }
+                  }
                 }
               ]
             }

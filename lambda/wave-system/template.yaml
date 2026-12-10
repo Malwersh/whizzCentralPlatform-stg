@@ -25,6 +25,16 @@ Parameters:
     NoEcho: true
     Default: ""
 
+  StagingWaveIndexedRecovery:
+    Type: String
+    Default: 'OFF'
+    AllowedValues: ['OFF', 'COMPARE', 'INDEXED']
+
+  StagingWaveOfferIndexedRecovery:
+    Type: String
+    Default: 'OFF'
+    AllowedValues: ['OFF', 'COMPARE', 'INDEXED']
+
 Globals:
   Function:
     Runtime: nodejs20.x
@@ -82,6 +92,7 @@ Resources:
           AttributeType: S
         - AttributeName: sentAt
           AttributeType: S
+        - !If [IsPinnedDispatchStaging, {AttributeName: responseStatus, AttributeType: S}, !Ref 'AWS::NoValue']
       KeySchema:
         - AttributeName: orderId
           KeyType: HASH
@@ -99,6 +110,16 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
+        - !If
+          - IsPinnedDispatchStaging
+          - IndexName: WaveOfferStatus
+            KeySchema:
+              - AttributeName: responseStatus
+                KeyType: HASH
+            Projection:
+              ProjectionType: INCLUDE
+              NonKeyAttributes: [expiresAt]
+          - !Ref AWS::NoValue
 
   WaveSystemStartWaveFunction:
     Type: AWS::Serverless::Function
@@ -214,6 +235,8 @@ Resources:
           DISPATCH_JOBS_TABLE: !Ref DispatchJobsTable
           WAVE_OFFERS_TABLE: !Ref WaveOffersTable
           START_WAVE_LAMBDA: !Ref WaveSystemStartWaveFunction
+          STAGING_WAVE_INDEXED_RECOVERY: !If [IsPinnedDispatchStaging, !Ref StagingWaveIndexedRecovery, 'OFF']
+          STAGING_WAVE_OFFER_INDEXED_RECOVERY: !If [IsPinnedDispatchStaging, !Ref StagingWaveOfferIndexedRecovery, 'OFF']
           WEBSOCKET_API_ENDPOINT:
             Fn::ImportValue: !Sub WizzUser-backend-${Environment}-WebSocketUrl
           MAX_WAVES: '5'

@@ -4,10 +4,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 def package():
+    from prepare_merchant_profile import role_files
     names = ['merchant-enrollment-runtime.cjs', 'merchant-enrollment.cjs',
              'merchant-enrollment-store.cjs', 'merchant-enrollment-identity.cjs',
              'merchant-login-proof.cjs', 'merchant-phone-binding.cjs']
     files = {n: (ROOT/'phone-auth'/n).read_bytes() for n in names}
+    files['merchant-enrollment-runtime.cjs'] = files['merchant-enrollment-runtime.cjs'].replace(b'../merchant-entry-roles.cjs',b'./merchant-entry-roles.cjs')
+    files.update(role_files())
     files['index.js'] = b"'use strict';\nexports.handler=require('./merchant-enrollment-runtime.cjs').handler;\n"
     for n in ['customer-legal-contract-344.js', 'customer-legal-defaults-344.json',
               'driver-legal-defaults-344.json', 'merchant-legal-defaults-344.json']:
@@ -24,7 +27,7 @@ def package():
 
 def build():
     """Public bootstrap only; identity/profile and all operational APIs stay separate."""
-    from prepare_merchant_profile import build as profile_template
+    from prepare_merchant_profile import build as profile_template, role_read_permissions
     t = profile_template()
     t['Description'] = 'Production merchant phone enrollment bootstrap; initially disabled, no branch or financial access.'
     t['Parameters'].pop('ProfileApiEnabled', None)
@@ -44,7 +47,7 @@ def build():
         {'Effect':'Allow','Action':['dynamodb:GetItem','dynamodb:ConditionCheckItem'],'Resource':arn('dynamodb','table/wizz-production-PlatformStaff'),'Condition':{'ForAllValues:StringEquals':{'dynamodb:LeadingKeys':['OPERATIONAL_SETTINGS#MERCHANT_LEGAL']}}},
         {'Effect':'Allow','Action':['cognito-idp:ListUsers','cognito-idp:AdminCreateUser','cognito-idp:AdminGetUser','cognito-idp:AdminSetUserPassword'],'Resource':arn('cognito-idp','userpool/us-east-1_2sKZ4fGbZ')},
         {'Effect':'Allow','Action':['secretsmanager:GetSecretValue'],'Resource':{'Ref':'OtpSecretArn'}}
-    ]}}]
+    ]+role_read_permissions(lambda name:arn('dynamodb','table/wizz-production-'+name))}}]
     f = r['Function']['Properties']
     f['FunctionName'] = 'wizz-production-merchant-enrollment'
     f['Timeout'] = 25

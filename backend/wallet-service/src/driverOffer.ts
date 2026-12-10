@@ -1,6 +1,6 @@
 import { calculateDriverEarning } from './deliveryPricing';
 import { allocateOrder } from './orderAllocation';
-import { moneyFromMinor, readMoney, toWholeIqdExact } from './money';
+import { addMoney, moneyFromMinor, multiplyMoney, quantizeWholeIqd, readMoney, subtractMoney, toWholeIqdExact } from './money';
 import { quoteCanonical, quoteHash } from './deliveryQuoteRecord';
 
 type Row = Record<string, any>;
@@ -75,7 +75,9 @@ const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
  * assignment, position, policy and routes. The current delivery-fee-only Quote cannot supply this input.
  */
 export function buildDriverOffer(value: unknown) {
-  const input = row(value, ['schemaVersion', 'offerId', 'assignment', 'driver', 'order', 'policy', 'pickupRoute', 'deliveryRoute', 'at', 'ttlSeconds']);
+  const recoveryFields = value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'dispatchRecovery')
+    ? ['dispatchRecovery'] : [];
+  const input = row(value, ['schemaVersion', 'offerId', 'assignment', 'driver', 'order', 'policy', 'pickupRoute', 'deliveryRoute', 'at', 'ttlSeconds', ...recoveryFields]);
   if (input.schemaVersion !== 1 || Buffer.byteLength(JSON.stringify(input)) > 200000) return fail();
   // Detach input before retaining any calculation, route or financial terms.
   const source = copy(input), at = time(source.at), ttl = integer(source.ttlSeconds, 1, 900);
@@ -92,8 +94,28 @@ export function buildDriverOffer(value: unknown) {
       !equal(deliveryRoute.destination, order.customerPoint)) return fail('DRIVER_OFFER_SCOPE_MISMATCH');
   const context = { branchId: order.branchId, merchantId: order.merchantId, zoneId: order.zoneId,
     cityId: order.cityId, governorateId: order.governorateId, vehicleType: driver.vehicleType };
-  const calculation = calculateDriverEarning({ schemaVersion: 1, at: source.at, context, rules: policy.rules,
+  const baseCalculation = calculateDriverEarning({ schemaVersion: 1, at: source.at, context, rules: policy.rules,
     pickupRoute: pickupRoute.route, deliveryRoute: deliveryRoute.route });
+  let recoveryBonus;
+  if (recoveryFields.length) {
+    const recovery = row(source.dispatchRecovery, ['boostBasisPoints', 'maximumPickupEtaSeconds', 'budgetMinor']);
+    if (assignment.version !== 5 || order.allocation.paymentMethod !== 'COD' ||
+        baseCalculation.pickupRoute.durationSeconds > integer(recovery.maximumPickupEtaSeconds, 1, 7200)) return fail();
+    const basis = integer(recovery.boostBasisPoints, 1, 10000);
+    const budget = integer(recovery.budgetMinor, 1000);
+    const rounding = baseCalculation.components.finalRounding ?? { incrementIqd: 1, mode: 'HALF_AWAY_FROM_ZERO' };
+    const base = baseCalculation.driverEarning;
+    const requestedBonus = multiplyMoney(base, basis, 10000, 'HALF_AWAY_FROM_ZERO');
+    const roundedEarning = quantizeWholeIqd(addMoney(base, requestedBonus), rounding);
+    const roundedBonus = subtractMoney(roundedEarning, base);
+    const step = BigInt(rounding.incrementIqd) * 1000n;
+    const roundedBudget = Number(BigInt(budget) / step * step);
+    recoveryBonus = moneyFromMinor(Math.min(roundedBonus.minorAmount, roundedBudget));
+  }
+  const calculation = {
+    ...baseCalculation,
+    ...(recoveryBonus ? { recoveryBonus, driverEarning: addMoney(baseCalculation.driverEarning, recoveryBonus) } : {}),
+  };
   const selectedRule = policy.rules.find((r: Row) => r.id === calculation.rule.id && r.version === calculation.rule.version);
   const expiresAt = Math.min(at + ttl * 1000, time(assignment.expiresAt), time(driver.expiresAt),
     time(pickupRoute.route.expiresAt), time(deliveryRoute.route.expiresAt),
@@ -136,6 +158,7 @@ export function driverOfferView(value: unknown, driverId: string, subjectId: str
     totalDistanceMeters: c.totalDistanceMeters, totalDurationSeconds: c.totalDurationSeconds,
     earningComponents: { base: c.components.base, pickup: c.components.pickup, delivery: c.components.delivery,
       time: c.components.time, longDistance: c.components.longDistance, peak: c.components.peak, limitAdjustment: c.components.limitAdjustment },
+    ...(c.recoveryBonus ? { recoveryBonus: c.recoveryBonus } : {}),
     driverEarning: c.driverEarning, driverTip: a.driverTipEntitlement, driverTotalEntitlement: a.driverTotalEntitlement,
     customerCashToCollect: a.paymentMethod === 'COD' ? a.customerTotal : moneyFromMinor(0),
     driverWalletHold: a.driverWalletHold, driverCashRetained: a.driverCashRetained,

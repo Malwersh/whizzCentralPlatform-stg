@@ -9,12 +9,15 @@ const { identities } = require('../wallet-identity-bindings.json');
 const { controlBranch, controlView } = require('./control.cjs');
 const { lifecycleRequests, lifecycleDecision } = require('./lifecycle.cjs');
 
+const menuCategories = require('../../../backend/staff-service/public-menu-categories');
+
 const ROOT = '/staff/merchants';
 const STAFF = 'wizz-production-PlatformStaff';
 const tables = {
   platform: 'wizz-production-MerchantPlatform',
   businesses: 'wizz-production-Merchants',
   lifecycle: 'wizz-production-AccountDeletion',
+  wallets: 'wizz-production-Wallets',
 };
 const onboardingKey = 'OPERATIONAL_SETTINGS#MERCHANT_ONBOARDING';
 const identifier = value => typeof value === 'string' && /^[a-z0-9_-]{1,128}$/i.test(value);
@@ -35,6 +38,8 @@ const routes = {
   [ROOT + '/control']: 'POST',
   [ROOT + '/lifecycle']: 'GET',
   [ROOT + '/lifecycle/decision']: 'POST',
+  [ROOT + '/menu-categories']: 'GET',
+  [ROOT + '/menu-categories/create']: 'POST',
 };
 const read = async (db, TableName, Key) =>
   (await db.send(new GetCommand({ TableName, Key, ConsistentRead: true }))).Item;
@@ -255,6 +260,22 @@ function createApi({ db, verifyAccess, liveIdentity, regions, signDocument, now 
       const lifecycle = route === ROOT + '/lifecycle';
       const actor = await authorize(db, event, verifyAccess, liveIdentity, now, !lifecycle);
       const q = event.queryStringParameters || {};
+      if (route === ROOT + '/menu-categories' || route === ROOT + '/menu-categories/create') {
+        let input;
+        if (event.httpMethod === 'POST') {
+          try {
+            if (event.isBase64Encoded || typeof event.body !== 'string' ||
+                Buffer.byteLength(event.body) > 1024) throw Error();
+            input = JSON.parse(event.body);
+          } catch {
+            throw fail(400, 'INVALID_CATEGORY_NAME');
+          }
+        }
+        return reply(200, await menuCategories.route({
+          db, table: 'wizz-production-MenuCategories', allowed, guard: staffGuard,
+          audit: (id, action, before, after, key) => audit.write(STAFF, actor, id, action, before, after, key),
+        }, actor, event.httpMethod, input));
+      }
       if (lifecycle) return reply(200, await lifecycleRequests(db, actor, q, now()));
       if (route.endsWith('/directory')) return reply(200, await directory(db, actor, q));
       if (route.endsWith('/branch')) return reply(200, await branchDetails(db, actor, q, now));

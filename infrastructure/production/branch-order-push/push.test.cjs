@@ -39,7 +39,12 @@ function fixture() {
       }
       return {};
     }
-    if(input.IndexName)return {Items:[...rows.entries()].filter(([k,r])=>k.startsWith(tables.registry+'|')&&r.businessId===input.ExpressionAttributeValues[':branch']).map(x=>x[1])};
+    if(input.IndexName) {
+      const byOwner=input.IndexName==='SubjectIdIndex';
+      const field=byOwner?'subjectId':'businessId';
+      const value=input.ExpressionAttributeValues[byOwner?':owner':':branch'];
+      return {Items:[...rows.entries()].filter(([k,r])=>k.startsWith(tables.registry+'|')&&r[field]===value).map(x=>x[1])};
+    }
     const {TableName,Key,UpdateExpression,ExpressionAttributeValues:v}=input;
     const current=get(TableName,Key);
     if(command.constructor.name==='DeleteCommand'){
@@ -123,10 +128,17 @@ test('revoked, moved, expired or transferred devices receive no alert',async()=>
   }
 });
 
-test('cancellation includes review and final state and honors silent device configuration',async()=>{
+test('ordinary status changes send no push and cancellation is silent on sound-enabled devices',async()=>{
   const f=fixture();
-  await f.register({soundEnabled:false});
+  await f.register({soundEnabled:true});
   const pending=f.order;
+  const confirmed={...pending,status:'confirmed'};
+  const ready={...pending,status:'ready'};
+  f.save(tables.orders,f.orderKey,confirmed);
+  await f.run(confirmed,pending);
+  f.save(tables.orders,f.orderKey,ready);
+  await f.run(ready,confirmed);
+  assert.equal(f.sent.length,0);
   const requested={...pending,exceptionCancellation:{state:'REQUESTED',requestId:'req1'}};
   f.save(tables.orders,f.orderKey,requested);
   await f.run(requested,pending);
@@ -152,4 +164,20 @@ test('transient send failure is retried and invalid token clears the matching bi
   assert.deepEqual(await g.run(g.order,null,{pushError:invalid}),{batchItemFailures:[]});
   assert.equal(g.get(tables.platform,bindingKey(branch,device)),undefined);
   await assert.rejects(g.run(g.order,null,{stream:'staging'}),/INVALID_ORDER_NOTICE_EVENT/);
+});
+
+test('new orders reach the owner on personal production devices even when pairing is inactive',async()=>{
+  const f=fixture();
+  await f.register();
+  f.save(tables.platform,f.deviceKey,{...f.d,status:'REVOKED'});
+  for(const registration of [
+    {token:'owner-phone',subjectId:owner,env:'production'},
+    {token:'stage-phone',subjectId:owner,env:'staging'},
+    {token:'foreign-phone',subjectId:'another-owner',env:'production'},
+  ]) f.save(tables.registry,{token:registration.token},{...registration,app:'merchant',ttl});
+  assert.deepEqual(await f.run(),{batchItemFailures:[]});
+  assert.deepEqual(f.sent.map(message=>message.token),['owner-phone']);
+  assert.equal(f.sent[0].data.businessId,branch);
+  await f.run();
+  assert.equal(f.sent.length,1);
 });

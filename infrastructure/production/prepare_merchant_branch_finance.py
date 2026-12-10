@@ -44,7 +44,10 @@ def permissions(access):
         statement['Resource']['Fn::Sub'].endswith('-' + name)
         for name in ('MerchantFinancialSessions', 'PushDeviceTokens', 'PlatformStaff')
     )]
-    return base + [dynamodb('PlatformStaff', action, POLICY) for action in ('GetItem', 'ConditionCheckItem')]
+    return base + [
+        *[dynamodb('PlatformStaff', action, POLICY) for action in ('GetItem', 'ConditionCheckItem')],
+        dynamodb('Orders', 'Scan'),
+    ]
 
 
 def build():

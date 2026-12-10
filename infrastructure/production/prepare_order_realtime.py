@@ -59,6 +59,9 @@ def build():
             allow('dynamodb:UpdateItem', table('DriverLiveState'))]),
         ('Broadcast','broadcast','broadcast',[*reads, manage, deletion, allow('dynamodb:GetItem', attr('Connections','Arn')),
             allow('dynamodb:Query', table('OrderConnections/index/Audience')),
+            allow('dynamodb:GetItem', table('DriverLiveState')),
+            allow('lambda:InvokeFunction', sub('arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wizz-production-live-activity-worker')),
+            allow('lambda:InvokeFunction', sub('arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wizz-production-customer-order-notices')),
             allow(['dynamodb:DescribeStream','dynamodb:GetRecords','dynamodb:GetShardIterator','dynamodb:ListStreams'], sub(STREAM)),
             {'Fn::If':['HasDispatchWorker',allow('lambda:InvokeFunction',ref('DispatchWorkerArn')),ref('AWS::NoValue')]},
             {'Fn::If':['HasPerformanceCollector',allow('lambda:InvokeFunction',ref('PerformanceCollectorArn')),ref('AWS::NoValue')]},
@@ -78,6 +81,8 @@ def build():
         env = {'ENVIRONMENT':'production','REALTIME_MANAGEMENT_URL':api_endpoint}
         if logical == 'Broadcast':
             env['ORDER_STREAM_ARN'] = ref('OrdersStreamArn')
+            env['PRODUCTION_LIVE_ACTIVITY_WORKER_ARN'] = sub('arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wizz-production-live-activity-worker')
+            env['PRODUCTION_CUSTOMER_ORDER_NOTICES_ARN'] = sub('arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wizz-production-customer-order-notices')
             env['PRODUCTION_DISPATCH_WORKER_ARN'] = {'Fn::If':['HasDispatchWorker',ref('DispatchWorkerArn'),ref('AWS::NoValue')]}
             env['PRODUCTION_KITCHEN_PROJECTION_ARN'] = {'Fn::If':['HasKitchenProjection',ref('KitchenProjectionArn'),ref('AWS::NoValue')]}
             env['PRODUCTION_PERFORMANCE_COLLECTOR_ARN'] = {'Fn::If':['HasPerformanceCollector',ref('PerformanceCollectorArn'),ref('AWS::NoValue')]}

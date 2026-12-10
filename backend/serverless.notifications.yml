@@ -71,7 +71,7 @@ provider:
             'Null':
               'dynamodb:Attributes': 'false'
             'ForAllValues:StringEquals':
-              'dynamodb:Attributes': [pk, sk, businessId, ownerId, deviceId, version, status, expiresAt, deviceVersion, tokenHash, cognitoUserId, deletionRequestId]
+              'dynamodb:Attributes': [pk, sk, businessId, ownerId, deviceId, version, status, expiresAt, deviceVersion, tokenHash, cognitoUserId, deletionRequestId, isDeleted, deletedAt]
         - Effect: Allow
           Action: dynamodb:GetItem
           Resource:
@@ -100,6 +100,15 @@ provider:
           Resource:
             - arn:aws:dynamodb:${self:provider.region}:*:table/staging-AccountDeletion
         - Effect: Allow
+          Action: [dynamodb:PutItem, dynamodb:GetItem]
+          Resource: arn:aws:dynamodb:us-east-1:699561669180:table/staging-MerchantInbox
+        - Effect: Allow
+          Action: dynamodb:PutItem
+          Resource: arn:aws:dynamodb:us-east-1:699561669180:table/staging-WalletNotifications
+          Condition:
+            'ForAllValues:StringLike':
+              'dynamodb:LeadingKeys': ['DRIVER_INBOX#*']
+        - Effect: Allow
           Action:
             - secretsmanager:GetSecretValue
           Resource: "*"
@@ -112,6 +121,7 @@ package:
     - 'package-lock.json'
     - 'node_modules/**'
     - '!wallet-service/**'
+    - 'wallet-service/notification-worker/merchant-inbox.js'
     - '!order-service/**'
     - '!**/.aws-sam/**'
 
@@ -164,6 +174,8 @@ functions:
           cors: true
 
   pushSendWaveOffer:
+    environment:
+      DRIVER_INBOX_TABLE: staging-WalletNotifications
     handler: src/handlers/push-wave-offer.sendWaveOffer
     timeout: 30
     events:
@@ -192,6 +204,8 @@ functions:
   pushSendMerchantOrder:
     handler: src/handlers/push-merchant-order.sendMerchantOrder
     timeout: 30
+    environment:
+      MERCHANT_INBOX_TABLE: ${env:MERCHANT_INBOX_TABLE, 'staging-MerchantInbox'}
     events:
       - http:
           path: push/send/merchant-order

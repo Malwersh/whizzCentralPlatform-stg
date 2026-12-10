@@ -24,6 +24,7 @@ function createService(d){
    configured();const phone=normalize(input.phone);
    if(typeof input.sessionId!=='string'||input.sessionId.length>100||typeof input.code!=='string'||!/^\d{6}$/.test(input.code))fail('INVALID_CHALLENGE');
    const row=await d.get(input.sessionId),now=d.now();
+   if(row?.phone===phone&&row.poolId===POOL&&row.purpose===PURPOSE&&row.used===true)fail('CHALLENGE_USED');
    if(!valid(row,phone,now)||!await d.isActive(phone,row.id))fail('CHALLENGE_EXPIRED');
    const key=await d.config();if(!key.hmacKey)fail('PROVIDER_UNAVAILABLE');
    const expected=Buffer.from(String(row.digest),'hex'),actual=Buffer.from(hash(key.hmacKey,row,input.code),'hex');

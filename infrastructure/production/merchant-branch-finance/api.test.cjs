@@ -265,3 +265,27 @@ test('discount operations require the current paired session and explicit discou
   await run({action:'lock'});
   await run(listing,401);
 });
+
+
+test('wallet read uses the production orders binding and requires a device session', async () => {
+  const reads = [];
+  const handler = createHandler({
+    db: {}, deduplicate: rows => rows,
+    async readMerchantDeviceWallet(request, runtime) {
+      reads.push({request, runtime});
+      return {currency: 'IQD', availableBalance: 100};
+    },
+  }, 'finance', env);
+  const token = 'branch1:' + randomUUID() + ':' + 'a'.repeat(43);
+  const headers = {authorization: 'Bearer ' + token};
+  const body = {action: 'wallet_read', kind: 'balance', input: {businessId: 'branch1'}};
+  assert.equal((await handler(event(paths.finance, headers, body))).statusCode, 401);
+  assert.equal(reads.length, 0);
+  headers['x-staff-session'] = randomUUID() + ':' + 'b'.repeat(43);
+  assert.equal((await handler(event(paths.finance, headers, {...body, kind: '../balance'}))).statusCode, 400);
+  const response = await handler(event(paths.finance, headers, body));
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(reads[0].request.path, '/wallet/branch-device/balance');
+  assert.deepEqual(reads[0].request.queryStringParameters, {businessId: 'branch1'});
+  assert.equal(reads[0].runtime.ordersTable, 'wizz-production-Orders');
+});

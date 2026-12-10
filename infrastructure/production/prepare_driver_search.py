@@ -43,8 +43,9 @@ def build(include_performance=False, include_availability=False, include_history
         allow('dynamodb:Query', table('RegionIndex/index/h3-index')),
         allow('dynamodb:GetItem', table('DriverLiveState')),
         allow('dynamodb:UpdateItem', table('DriverLiveState'), purpose),
+        allow('lambda:InvokeFunction', sub('arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:wizz-production-order-realtime-broadcast')),
     ]
-    env = {'ENVIRONMENT':'production','DRIVER_VEHICLE_REGISTRY_ENFORCE':'true'}
+    env = {'ENVIRONMENT':'production','DRIVER_VEHICLE_REGISTRY_ENFORCE':'true','DRIVER_TRIP_BROADCAST':'true'}
     for role, entry in bindings.items():
         env[role.upper()+'_USER_POOL_ID'] = entry['poolId']
         env[role.upper()+'_CLIENT_ID'] = entry['clientId']

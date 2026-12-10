@@ -77,7 +77,7 @@ test('production ready transition pins, prepares and delivers an idempotent wave
   const notificationDb={send:async command=>{
     const {TableName,IndexName,Key}=command.input;
     if(TableName==='wizz-production-PushDeviceTokens'){
-      const productions={token:'test-production-token',env:'production',subjectId:'driver1',app:'driver',ttl:Math.floor(f.time/1000)+100};
+      const productions={token:'test-production-token',deviceId:'offer-11111111-1111-4111-8111-111111111111',env:'production',subjectId:'driver1',app:'driver',ttl:Math.floor(f.time/1000)+100};
       const rejected={...productions,token:'test-staging-token',env:'staging'};
       if(IndexName==='SubjectIdIndex')return {Items:[productions,rejected]};
       assert.equal(Key.token,productions.token);
@@ -93,6 +93,7 @@ test('production ready transition pins, prepares and delivers an idempotent wave
       const proof=await readStagingFinancialOfferDelivery({db,enableFullCash:true,now:()=>f.time},
         {orderId:ref.orderId,offerId:ref.offerId,waveNumber:ref.waveNumber,dispatchDriverId:ref.dispatchDriverId});
       assert.deepEqual(proof.reference,ref);
+      return 'offer-11111111-1111-4111-8111-111111111111';
     },
   });
   const sendOffer=createStagingFinancialOfferDelivery({db,enableFullCash:true,now:()=>f.time,beforeSend:async()=>{},

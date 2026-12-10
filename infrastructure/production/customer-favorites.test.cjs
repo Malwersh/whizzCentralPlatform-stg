@@ -23,7 +23,7 @@ const fixture=({locked=false,isActive=true}={})=>{
     const input=command.input;
     commands.push(input);
     if(command.constructor.name==='GetCommand'){
-      if(input.TableName.endsWith('Customers')) return {Item:{userId:input.Key.userId,cognitoSub:input.Key.userId,isActive:true}};
+      if(input.TableName.endsWith('Customers')) return {Item:{userId:input.Key.userId,cognitoSub:input.Key.userId,isActive:true,name:'اسم الإنتاج'}};
       if(input.TableName.endsWith('Merchants')) return {Item:{businessId:branch,isActive,businessName:'مطعم معتمد',status:'APPROVED'}};
       if(input.TableName.endsWith('AccountDeletion'))return locked?{Item:{pk:'locked'}}:{};
       return {Item:rows.get(input.Key.favoriteId)};
@@ -33,6 +33,13 @@ const fixture=({locked=false,isActive=true}={})=>{
       const values=input.ExpressionAttributeValues;
       return {Items:[...rows.values()].filter(row=>row.userId===values[':owner'] && row.favoriteType===values[':type']
         && (!values[':business']||row.businessId===values[':business']))};
+    }
+    if(input.TransactItems[1]?.Update){
+      const [life,change]=input.TransactItems;
+      assert.match(life.ConditionCheck.Key.pk,/ACCOUNT_LIFECYCLE#CUSTOMER#/);
+      assert.match(change.Update.ConditionExpression,/cognitoSub/);
+      assert.equal(change.Update.Key.userId,owner);
+      return {};
     }
     const [account, lifecycle, op]=input.TransactItems;
     assert.match(account.ConditionCheck.ConditionExpression,/cognitoSub/);
@@ -112,4 +119,21 @@ test('production rejects suspended accounts and unpublished branches before writ
   const inactive=fixture({isActive:false});
   assert.equal((await inactive.add()).statusCode,404);
   assert.equal(inactive.rows.size,0);
+});
+
+
+test('production profile reads and edits only the authenticated account',async()=>{
+  const f=fixture();
+  const path='/users/{user_id}/profile';
+  const requestContext={apiId:'z3u67eqlm7',stage:'production'};
+  const read=await f.call('GET',path,{}, {requestContext});
+  assert.equal(read.statusCode,200);
+  assert.equal(data(read).name,'اسم الإنتاج');
+  assert.equal((await f.call('GET',path,{user_id:other},{requestContext})).statusCode,403);
+  assert.equal((await f.call('GET',path)).statusCode,404);
+  const save=await f.call('PUT',path,{}, {requestContext,body:JSON.stringify({name:'اسم محدّث',birth_date:''})});
+  assert.equal(save.statusCode,200);
+  assert.equal(data(save).name,'اسم محدّث');
+  assert.equal((await f.call('PUT',path,{}, {requestContext,body:JSON.stringify({phone:'invalid'})})).statusCode,400);
+  assert.equal((await fixture({locked:true}).call('GET',path,{}, {requestContext})).statusCode,403);
 });

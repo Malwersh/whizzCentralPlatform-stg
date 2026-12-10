@@ -30,7 +30,7 @@ function fixture(){
   for(const op of q.TransactItems)if(op.Put)seed(op.Put.TableName,op.Put.Item);
   return {};
  }};
- const run=createRequestService({db,sdk:{GetCommand,QueryCommand,TransactWriteCommand},regions:{list:async()=>({items:[]}),validate:async(_db,path)=>({regionId:path[3],regionNames:['العراق','النجف','المناذرة','المركز'],checks:[]})},authenticate:async event=>{
+ const run=createRequestService({db,sdk:{GetCommand,QueryCommand,TransactWriteCommand},regions:{list:async()=>({items:[]}),validate:async(path,latitude,longitude)=>{assert.deepEqual(path,['iq','najaf','district','leaf']);assert.equal(latitude,31.9);assert.equal(longitude,44.4);return {regionId:path[3],regionNames:['العراق','النجف','المناذرة','المركز'],checks:[]};}},authenticate:async event=>{
   const sub=event.testSubject||'owner';return {sub,user:{Enabled:true,UserStatus:'CONFIRMED',UserAttributes:[{Name:'sub',Value:sub},{Name:'phone_number_verified',Value:'true'},{Name:'phone_number',Value:'+9647800868280'}]}};
  }});
  const call=(path,body,extra={})=>run({path:'/auth/branch-drafts'+path,httpMethod:body===undefined?'GET':'POST',...(body===undefined?{}:{body:JSON.stringify(body)}),...extra});

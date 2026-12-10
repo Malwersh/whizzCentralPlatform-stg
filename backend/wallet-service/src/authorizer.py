@@ -84,6 +84,8 @@ RBAC_RULES = {
     'POST /wallet/funding/admin/receipt': ['admin'],
     # Driver endpoints
     'GET /wallet/me': ['driver'],
+    'GET /wallet/customer/me': ['customer'],
+    'GET /wallet/customer/me/transactions': ['customer'],
     'GET /wallet/me/transactions': ['driver'],
     'POST /wallet/topup/request': ['driver'],
     'GET /wallet/topup/my-requests': ['driver'],
@@ -274,8 +276,9 @@ def lambda_handler(event, context):
         endpoint = f"{http_method} {normalized_path}"
         print(f"Checking endpoint: {endpoint}")
 
-        # Money transfers accept only access tokens from the designated app client.
-        if '/transfer' in normalized_path or normalized_path.startswith('/wallet/funding/zaincash/'):
+        customer_wallet_read = normalized_path in ('/wallet/customer/me', '/wallet/customer/me/transactions')
+        # Wallet operations require access tokens from the designated app client.
+        if customer_wallet_read or '/transfer' in normalized_path or normalized_path.startswith('/wallet/funding/zaincash/'):
             expected_client = os.environ.get({'driver':'DRIVER_CLIENT_ID','admin':'ADMIN_CLIENT_ID','customer':'CUSTOMER_CLIENT_ID','merchant':'MERCHANT_CLIENT_ID'}.get(user_type,''))
             if not expected_client or payload.get('token_use') != 'access' or payload.get('client_id') != expected_client:
                 raise Exception('Forbidden')
@@ -292,7 +295,7 @@ def lambda_handler(event, context):
             raise Exception('Forbidden')
 
         mobile_attributes = {}
-        if ('/transfers/' in normalized_path or normalized_path.startswith('/wallet/funding/zaincash/')) and user_type in ('driver', 'customer', 'merchant'):
+        if (customer_wallet_read or '/transfers/' in normalized_path or normalized_path.startswith('/wallet/funding/zaincash/')) and user_type in ('driver', 'customer', 'merchant'):
             mobile_attributes = verify_live_mobile(token, payload) or {}
 
         financial_endpoint = (normalized_path.startswith('/wallet/funding/admin/') or normalized_path == '/wallet/topup/requests' or normalized_path in ('/wallet/topup/{id}/approve', '/wallet/topup/{id}/reject'))

@@ -43,6 +43,21 @@ class WalletDeploymentTests(unittest.TestCase):
   )
 
 
+ def test_transfer_policy_opt_in_writes_only_settings_keys_and_audit(self):
+  default=build()['Resources']
+  enabled=build(include_transfer_policy_writes=True)['Resources']
+  self.assertEqual(default.keys(),enabled.keys())
+  self.assertNotIn('PRODUCTION_TRANSFER_POLICY_WRITES',default['Function']['Properties']['Environment']['Variables'])
+  self.assertEqual(enabled['Function']['Properties']['Environment']['Variables']['PRODUCTION_TRANSFER_POLICY_WRITES'],'true')
+  statements=enabled['Role']['Properties']['Policies'][-1]['PolicyDocument']['Statement']
+  for statement in statements:
+   action=statement['Action']
+   if action in ('dynamodb:PutItem','dynamodb:UpdateItem'):
+    self.assertEqual(statement['Condition']['StringEquals']['dynamodb:EnclosingOperation'],'TransactWriteItems')
+    self.assertTrue(statement['Resource']['Fn::Sub'].endswith(('IdempotencyKeys','AuditLog')))
+   self.assertIn('dynamodb:LeadingKeys',statement['Condition']['ForAllValues:StringLike'])
+
+
 class OrderFinancialDeploymentTests(unittest.TestCase):
  def test_host_is_disabled_and_admits_no_public_invocation(self):
   template=build_order()

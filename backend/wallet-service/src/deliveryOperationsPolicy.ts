@@ -20,3 +20,13 @@ export function validateOperationsSnapshot(input:any){
  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).sort().join(',')!=='values,version'||!Number.isSafeInteger(input.version)||input.version<0)throw Error('DELIVERY_OPERATIONS_UNAVAILABLE');
  return {version:input.version,values:validateOperationsValues(input.values)};
 }
+
+
+export function dispatchValuesForOrder(values: DeliveryOperationsValues, supportsRecovery: boolean) {
+ const dispatch = values.dispatch;
+ if (!dispatch || supportsRecovery || !dispatch.profiles.FINANCIAL.recovery.enabled) return values;
+ const financial = dispatch.profiles.FINANCIAL;
+ return {...values,dispatch:{...dispatch,profiles:{...dispatch.profiles,
+  FINANCIAL:{...financial,recovery:{...financial.recovery,enabled:false}},
+ }}};
+}

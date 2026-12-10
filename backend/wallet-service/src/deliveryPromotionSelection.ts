@@ -16,7 +16,7 @@ type Row=Record<string,any>;
 export function createStagingDeliveryPromotionSelection(options:{db:Pick<DynamoDBDocumentClient,'send'>;pricingRequest:Row;customerFacts:()=>Promise<{customerId:string;isNewCustomer:boolean;conditions:Row[]}>;now?:()=>number;previewOnly?:boolean;lifecycleReadMode?:'GET'|'CONDITION_CHECK';agreementsOnly?:boolean}) {
  const {db}=options,now=options.now??Date.now,pricingRequest=JSON.parse(JSON.stringify(options.pricingRequest));
  const {platform, policy: staff, branches} = checkoutTables();
- const reader=createStagingDeliveryFundingReader({db,now,lifecycleReadMode:options.lifecycleReadMode});
+ const reader=createStagingDeliveryFundingReader({db,now,lifecycleReadMode:options.lifecycleReadMode,storefrontPreview:options.previewOnly===true});
  return Object.freeze({async prepare(facts:{orderId:string;branchId:string;merchantId:string;goodsGross:unknown;goodsAfterDiscounts:unknown;hasGoodsDiscount:boolean;referenceFee:unknown}){
   if(!quoteEntityIdValid(facts.orderId)||pricingRequest.context?.branchId!==facts.branchId||pricingRequest.context?.merchantId!==facts.merchantId)throw Error('DELIVERY_PROMOTION_SCOPE_MISMATCH');
   const customer=await options.customerFacts();if(!quoteEntityIdValid(customer.customerId)||typeof customer.isNewCustomer!=='boolean'||!Array.isArray(customer.conditions)||!customer.conditions.length||customer.conditions.some(x=>!x.ConditionCheck))throw Error('DELIVERY_CUSTOMER_FACTS_REQUIRED');

@@ -63,3 +63,35 @@ test('preparation resumes the same wave until its deadline, then requires review
 });
 
 test('an existing pending hold or terminal financial hold prevents initial cycle creation for legacy orders too',async()=>{for(const fields of [{walletPendingHoldId:'pending-hold'},{holdStatus:'ACTIVE'},{holdStatus:'SETTLED'}]){const f=fixture('LEGACY');Object.assign(f.get('WizzOrders',orderKey),fields);await assert.rejects(f.create());assert.equal(f.job(),undefined);}});
+
+
+test('a funded financial recovery policy schedules one fifth wave after exhaustion', async () => {
+ const f = fixture('FINANCIAL', {enableFullCash:true});
+ f.store = createStagingDispatchCycleStore({db:f.db,now:()=>f.time,enableFullCash:true});
+ const settings = f.get('staging-PlatformStaff', key);
+ Object.assign(settings.values.dispatch.profiles.FINANCIAL.recovery, {
+  enabled: true, radiusMeters: 30000, boostBasisPoints: 2500,
+  maximumPickupEtaSeconds: 1200, durationSeconds: 90, budgetMinor: 3000000,
+ });
+ await f.create();
+ assert.equal(f.job().maxWaves, 5);
+ const cycle = f.job().dispatchCycle;
+ const at = new Date(f.time + 300000).toISOString();
+ const expired = { currentWave: 4, assigned: false, terminal: false, waveState: 'EXPIRED', waveDeadline: at };
+ for (const waveState of ['EXPIRED', 'EMPTY', 'ALL_DECLINED']) {
+  const result = decide(cycle, {...expired, waveState}, at);
+  assert.equal(result.waveNumber, 5);
+  assert.equal(result.rule.radiusMeters, 30000);
+  assert.equal(result.deadline, new Date(f.time + 390000).toISOString());
+ }
+ assert.equal(decide(cycle, {...expired, assigned: true}, at).reason, 'ASSIGNED');
+ assert.equal(decide(cycle, {...expired, currentWave: 5}, at).reason, 'RECOVERY_WAVE_EXHAUSTED');
+ const invalid = structuredClone(settings.values);
+ invalid.dispatch.profiles.FINANCIAL.recovery.budgetMinor = null;
+ assert.throws(() => validateOperationsValues(invalid));
+ const older = fixture();
+ older.get('staging-PlatformStaff', key).values = structuredClone(settings.values);
+ await older.create();
+ assert.equal(older.job().maxWaves, 4);
+ assert.equal(older.get('staging-PlatformStaff', key).values.dispatch.profiles.FINANCIAL.recovery.enabled, true);
+});

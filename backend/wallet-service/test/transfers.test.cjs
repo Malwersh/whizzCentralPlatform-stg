@@ -85,3 +85,24 @@ test('finance audit preserves trusted staff identity at action time',async()=>{
   assert.ok(get().TransactItems.some(x=>x.ConditionCheck?.TableName==='staff'));
  }finally{delete process.env.STAFF_TABLE;}
 });
+
+test('launch manager can explicitly approve their own request within their current limit', async () => {
+ const pending={...input,transferId:id,sourceWalletId:'WALLET#PLATFORM',requestedBy:a,
+  requestedByStaffVersion:3,status:'PENDING_APPROVAL',createdAt:new Date().toISOString(),
+  expiresAt:Math.floor(Date.now()/1000)+3600};
+ const write=mock(pending),send=docClient.send;
+ const profile={pk:'EMPLOYEE#'+a,employeeId:a,version:3,status:'ACTIVE',
+  roles:['bootstrap_admin'],scope:{allRegions:true},approvalLimit:0};
+ process.env.STAFF_TABLE='staff';
+ docClient.send=async command=>command.input.TableName==='staff'?{Item:profile}:send(command);
+ const finance={...actor,type:'FINANCE',staffVersion:3,allowOwnApproval:true};
+ try {
+  await assert.rejects(()=>approveTransfer(finance,id),e=>e.code==='STAFF_APPROVAL_LIMIT');
+  assert.equal(write(),undefined);
+  profile.approvalLimit=25000;
+  const done=await approveTransfer(finance,id);
+  assert.equal(done.approvedBy,a);
+  assert.ok(write().TransactItems.some(item=>item.Update?.Key.idempotencyKey==='TRANSFER#'+id &&
+    !item.Update.ConditionExpression.includes('requestedBy <> :actor')));
+ } finally { delete process.env.STAFF_TABLE; }
+});

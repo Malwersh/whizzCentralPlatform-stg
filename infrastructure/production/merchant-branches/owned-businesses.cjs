@@ -14,7 +14,7 @@ async function listOwnedBusinesses({db,sdk,sub}){
    if(!b||b.ownerId!==sub||b.cognitoUserId!==sub||b.deletionRequestId||b.deletedAt||b.isDeleted||b.status==='DELETED')continue;
    // Owner screen summary only; never serialize private documents, financial fields or tokens.
    const summary={};
-   for(const key of ['businessId','businessName','name','status','businessType','businessTypeId','regionId','logoUrl','imageUrl','address','createdAt','updatedAt'])if(b[key]!==undefined)summary[key]=b[key];
+   for(const key of ['businessId','businessName','name','status','businessType','businessTypeId','businessTypeLabelAr','regionId','logoUrl','imageUrl','businessPhotoUrl','address','description','website','phoneNumber','isActive','acceptingOrders','platformSuspended','createdAt','updatedAt'])if(b[key]!==undefined)summary[key]=b[key];
    businesses.push(summary);
   }
   cursor=page.LastEvaluatedKey;
