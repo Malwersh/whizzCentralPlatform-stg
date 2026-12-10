@@ -122,7 +122,10 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
     const orderNumber = notice.source.orderNumber;
     const cancellationRequestId = notice.source.exceptionCancellation?.requestId;
     const base={
-      token,notification:merchantOrderNotice(notice.action, notice.source.status, orderNumber),
+      token,notification:merchantOrderNotice(notice.action, notice.source.status, orderNumber, {
+        itemsCount: Array.isArray(notice.source.items) ? notice.source.items.length : notice.source.itemsCount,
+        totalAmount: notice.source.totalAmount ?? notice.source.total,
+      }),
       data:{type:'merchant_order',action:notice.action,businessId:notice.businessId,orderId:notice.orderId,eventId,
         ...(id(orderNumber) && {orderNumber}),
         ...(id(cancellationRequestId) && {cancellationRequestId}),

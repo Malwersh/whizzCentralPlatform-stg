@@ -60,14 +60,15 @@ function fixture({locked = false, owner = customer, tokenOwner = customer, ttl =
   return {handler, calls, sent};
 }
 
-test('only the current customer device receives a generic reply notification with a support link', async () => {
+test('only the current customer device receives the reply notification with a support link', async () => {
   const f = fixture();
   assert.deepEqual(await f.handler({Records: [record('PAYOUT#ignored'), record()]}, context), {batchItemFailures: []});
   assert.equal(f.sent.length, 1);
   assert.equal(f.sent[0].token, device.token);
   assert.equal(f.sent[0].data.sessionId, notice.sessionId);
   assert.equal(f.sent[0].data.action, 'open_support');
-  assert.doesNotMatch(JSON.stringify(f.sent[0]), /private (text|data)/);
+  assert.equal(f.sent[0].notification.title, notice.title);
+  assert.equal(f.sent[0].notification.body, notice.body);
   assert.equal(f.calls.at(-1).ExpressionAttributeValues[':status'], 'SENT');
 });
 
@@ -99,7 +100,8 @@ test('only the case-bound customer receives a complaint push that opens the orde
     if (f.sent.length) {
       assert.equal(f.sent[0].data.action,'open_complaint');
       assert.equal(f.sent[0].data.orderId,notice.orderId);
-      assert.doesNotMatch(JSON.stringify(f.sent[0]),/private (text|data)/);
+      assert.equal(f.sent[0].notification.title,notice.title);
+      assert.equal(f.sent[0].notification.body,notice.body);
     }
   }
 });

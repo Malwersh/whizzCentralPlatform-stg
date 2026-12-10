@@ -35,7 +35,14 @@ function createHandler({db, messaging, now = Date.now}) {
     const tracking = content(order, now());
     const orderNumber = valid(order.orderNumber) ? order.orderNumber : orderId;
     const title = tracking.statusLabel;
-    const body = `طلب #${orderNumber} · افتح التطبيق لعرض التفاصيل`;
+    const terminalStatus = ['delivered', 'cancelled', 'expired', 'rejected', 'returned'].includes(order.status);
+    const storeName = typeof tracking.storeName === 'string' && tracking.storeName.trim()
+      ? tracking.storeName.trim()
+      : (typeof order.businessName === 'string' ? order.businessName.trim() : '');
+    const bodyParts = [];
+    if (storeName) bodyParts.push(`من ${storeName}`);
+    if (!terminalStatus && tracking.etaText) bodyParts.push(tracking.etaText);
+    const body = bodyParts.length ? bodyParts.join(' · ') : 'افتح التطبيق لعرض التفاصيل';
     const at = new Date(now()).toISOString();
     const updatedAt = order.updatedAt ?? order.createdAt ?? at;
     const notice = build({subjectId, eventKey:JSON.stringify([orderId,order.status,order.returnStatus,updatedAt]),
