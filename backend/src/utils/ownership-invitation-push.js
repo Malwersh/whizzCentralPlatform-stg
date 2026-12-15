@@ -60,7 +60,7 @@ async function send(event,{db,getMessaging,tokensTable,clock=Date.now}){
    const {Item:device}=await db.send(new GetCommand({
     TableName:tokensTable,Key:{token:row.token},ConsistentRead:true,
    }));
-   if(device?.subjectId===subjectId&&device.app==='merchant'&&!device.branchDeviceId&&
+   if(device?.subjectId===subjectId&&device.app==='merchant'&&device.env==='staging'&&!device.branchDeviceId&&
       !device.disabled&&!device.isDeleted&&(!device.expiresAt||Number(device.expiresAt)>clock()/1000))tokens.add(row.token);
   }
   cursor=page.LastEvaluatedKey;

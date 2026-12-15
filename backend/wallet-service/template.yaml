@@ -495,7 +495,7 @@ Resources:
                   ForAllValues:StringLike:
                     dynamodb:LeadingKeys: ['BRANCH#*']
                   ForAllValues:StringEquals:
-                    dynamodb:Attributes: ["pk", "sk", "businessId", "ownerId", "cognitoUserId", "subjectId", "membershipId", "displayName", "role", "status", "version", "permissionSchema", "extraPermissions", "grant", "deviceId", "deviceVersion", "sessionId", "membershipVersion", "pinVersion", "tokenHash", "expiresAt", "deletionRequestId"]
+                    dynamodb:Attributes: ["pk", "sk", "businessId", "ownerId", "cognitoUserId", "subjectId", "membershipId", "displayName", "role", "status", "version", "permissionSchema", "extraPermissions", "grant", "deviceId", "deviceVersion", "sessionId", "membershipVersion", "pinVersion", "actorType", "storeOnly", "tokenHash", "expiresAt", "deletionRequestId"]
                   StringEquals:
                     dynamodb:Select: SPECIFIC_ATTRIBUTES
               - Effect: Allow
@@ -571,9 +571,6 @@ Resources:
       MethodResponses:
       - StatusCode: '200'
         ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
           method.response.header.Access-Control-Allow-Headers: true
           method.response.header.Access-Control-Allow-Methods: true
           method.response.header.Access-Control-Allow-Origin: true
@@ -588,9 +585,6 @@ Resources:
         IntegrationResponses:
         - StatusCode: '200'
           ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
             method.response.header.Access-Control-Allow-Headers: '''Content-Type,Authorization,X-Staff-Session'''
             method.response.header.Access-Control-Allow-Methods: '''GET,OPTIONS'''
             method.response.header.Access-Control-Allow-Origin: '''*'''
@@ -643,9 +637,6 @@ Resources:
       MethodResponses:
       - StatusCode: '200'
         ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
           method.response.header.Access-Control-Allow-Headers: true
           method.response.header.Access-Control-Allow-Methods: true
           method.response.header.Access-Control-Allow-Origin: true
@@ -660,9 +651,6 @@ Resources:
         IntegrationResponses:
         - StatusCode: '200'
           ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
             method.response.header.Access-Control-Allow-Headers: '''Content-Type,Authorization,X-Staff-Session'''
             method.response.header.Access-Control-Allow-Methods: '''GET,OPTIONS'''
             method.response.header.Access-Control-Allow-Origin: '''*'''
@@ -715,9 +703,6 @@ Resources:
       MethodResponses:
       - StatusCode: '200'
         ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
           method.response.header.Access-Control-Allow-Headers: true
           method.response.header.Access-Control-Allow-Methods: true
           method.response.header.Access-Control-Allow-Origin: true
@@ -732,9 +717,6 @@ Resources:
         IntegrationResponses:
         - StatusCode: '200'
           ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
             method.response.header.Access-Control-Allow-Headers: '''Content-Type,Authorization,X-Staff-Session'''
             method.response.header.Access-Control-Allow-Methods: '''GET,OPTIONS'''
             method.response.header.Access-Control-Allow-Origin: '''*'''
@@ -787,9 +769,6 @@ Resources:
       MethodResponses:
       - StatusCode: '200'
         ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
           method.response.header.Access-Control-Allow-Headers: true
           method.response.header.Access-Control-Allow-Methods: true
           method.response.header.Access-Control-Allow-Origin: true
@@ -804,9 +783,6 @@ Resources:
         IntegrationResponses:
         - StatusCode: '200'
           ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
             method.response.header.Access-Control-Allow-Headers: '''Content-Type,Authorization,X-Staff-Session'''
             method.response.header.Access-Control-Allow-Methods: '''GET,OPTIONS'''
             method.response.header.Access-Control-Allow-Origin: '''*'''
@@ -822,6 +798,111 @@ Resources:
       PathPart: branch-device
     Condition: IsSandboxStaging
 
+
+  MerchantStaffWalletApiResource:
+    Type: AWS::ApiGateway::Resource
+    Condition: IsSandboxStaging
+    Properties:
+      RestApiId: !Ref WalletServiceApi
+      ParentId: imwu0l
+      PathPart: merchant-staff
+
+  MerchantStaffWalletApiBalance:
+    Type: AWS::ApiGateway::Resource
+    Condition: IsSandboxStaging
+    Properties:
+      RestApiId: !Ref WalletServiceApi
+      ParentId: !Ref MerchantStaffWalletApiResource
+      PathPart: balance
+
+  MerchantStaffWalletApiBalanceGET:
+    Type: AWS::ApiGateway::Method
+    Condition: IsSandboxStaging
+    Properties:
+      RestApiId: !Ref WalletServiceApi
+      ResourceId: !Ref MerchantStaffWalletApiBalance
+      HttpMethod: GET
+      AuthorizationType: CUSTOM
+      AuthorizerId: 2bqq12
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${MerchantDeviceWalletFunction.Arn}/invocations
+
+  MerchantStaffWalletApiTransactions:
+    Type: AWS::ApiGateway::Resource
+    Condition: IsSandboxStaging
+    Properties:
+      RestApiId: !Ref WalletServiceApi
+      ParentId: !Ref MerchantStaffWalletApiResource
+      PathPart: transactions
+
+  MerchantStaffWalletApiTransactionsGET:
+    Type: AWS::ApiGateway::Method
+    Condition: IsSandboxStaging
+    Properties:
+      RestApiId: !Ref WalletServiceApi
+      ResourceId: !Ref MerchantStaffWalletApiTransactions
+      HttpMethod: GET
+      AuthorizationType: CUSTOM
+      AuthorizerId: 2bqq12
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${MerchantDeviceWalletFunction.Arn}/invocations
+
+  MerchantStaffWalletApiStatement:
+    Type: AWS::ApiGateway::Resource
+    Condition: IsSandboxStaging
+    Properties:
+      RestApiId: !Ref WalletServiceApi
+      ParentId: !Ref MerchantStaffWalletApiResource
+      PathPart: statement
+
+  MerchantStaffWalletApiStatementGET:
+    Type: AWS::ApiGateway::Method
+    Condition: IsSandboxStaging
+    Properties:
+      RestApiId: !Ref WalletServiceApi
+      ResourceId: !Ref MerchantStaffWalletApiStatement
+      HttpMethod: GET
+      AuthorizationType: CUSTOM
+      AuthorizerId: 2bqq12
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${MerchantDeviceWalletFunction.Arn}/invocations
+
+  MerchantStaffWalletApiSalesReport:
+    Type: AWS::ApiGateway::Resource
+    Condition: IsSandboxStaging
+    Properties:
+      RestApiId: !Ref WalletServiceApi
+      ParentId: !Ref MerchantStaffWalletApiResource
+      PathPart: sales-report
+
+  MerchantStaffWalletApiSalesReportGET:
+    Type: AWS::ApiGateway::Method
+    Condition: IsSandboxStaging
+    Properties:
+      RestApiId: !Ref WalletServiceApi
+      ResourceId: !Ref MerchantStaffWalletApiSalesReport
+      HttpMethod: GET
+      AuthorizationType: CUSTOM
+      AuthorizerId: 2bqq12
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${MerchantDeviceWalletFunction.Arn}/invocations
+
+  MerchantStaffWalletApiInvoke:
+    Type: AWS::Lambda::Permission
+    Condition: IsSandboxStaging
+    Properties:
+      FunctionName: !Ref MerchantDeviceWalletFunction
+      Principal: apigateway.amazonaws.com
+      Action: lambda:InvokeFunction
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WalletServiceApi}/staging/GET/wallet/merchant-staff/*
 
   WalletServiceFunction:
     Type: AWS::Serverless::Function
@@ -1533,49 +1614,31 @@ Resources:
       GatewayResponses:
         UNAUTHORIZED:
           ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
             Headers:
               Access-Control-Allow-Origin: "'*'"
               Access-Control-Allow-Headers: "'Content-Type,Authorization,X-Staff-Session'"
         ACCESS_DENIED:
           ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
             Headers:
               Access-Control-Allow-Origin: "'*'"
               Access-Control-Allow-Headers: "'Content-Type,Authorization,X-Staff-Session'"
         AUTHORIZER_FAILURE:
           ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
             Headers:
               Access-Control-Allow-Origin: "'*'"
               Access-Control-Allow-Headers: "'Content-Type,Authorization,X-Staff-Session'"
         AUTHORIZER_CONFIGURATION_ERROR:
           ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
             Headers:
               Access-Control-Allow-Origin: "'*'"
               Access-Control-Allow-Headers: "'Content-Type,Authorization,X-Staff-Session'"
         DEFAULT_4XX:
           ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
             Headers:
               Access-Control-Allow-Origin: "'*'"
               Access-Control-Allow-Headers: "'Content-Type,Authorization,X-Staff-Session'"
         DEFAULT_5XX:
           ResponseParameters:
-  WalletCreationCallerRoleArn:
-    Type: String
-    Description: Exact IAM role ARN of the Cognito wallet creation trigger; required, no shared secret fallback.
             Headers:
               Access-Control-Allow-Origin: "'*'"
               Access-Control-Allow-Headers: "'Content-Type,Authorization,X-Staff-Session'"

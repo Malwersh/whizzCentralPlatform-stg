@@ -8,12 +8,49 @@ const title=text('h2','إدارة الطلب'),content=document.createElement('d
 const errors={PERMISSION_REQUIRED:'لا تملك صلاحية هذا الإجراء.',ENROLLMENT_REQUIRED:'أكمل تهيئة حساب الموظف أولًا.',RECENT_AUTH_REQUIRED:'أعد تسجيل الدخول لتأكيد صلاحية الجلسة.',ORDER_CANCELLATION_PENDING:'يوجد طلب إلغاء قيد المراجعة؛ راجعه قبل تغيير الإسناد.',CANCELLATION_AFTER_PICKUP_OR_TERMINAL:'تغيّرت حالة الطلب أو استلمه السائق؛ حدّث البيانات.',COD_ASSIGNMENT_CONFLICT:'تغيّر إسناد الطلب؛ حدّث البيانات قبل إعادة المحاولة.',CANCELLATION_CONFLICT:'تغيّرت بيانات الإلغاء؛ راجع القضية المسجلة.',ORDER_MANAGEMENT_REASON_REQUIRED:'اكتب سببًا واضحًا من خمسة أحرف على الأقل.',EXCEPTION_PERMISSION_REQUIRED:'لا تملك صلاحية تنفيذ الإجراء.',ORDER_MANAGEMENT_DISABLED:'إدارة هذا المسار غير مفعلة حاليًا.'};
 async function api(method,body){
  await window.Auth.ensureSession();const token=window.Auth.getToken('accessToken'),base=window.WIZZCENTRAL_CONFIG?.STAFF_API_BASE_URL;if(!base||!token)throw Error('جلسة الموظف غير متاحة.');
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);let r;try{r=await fetch(base+'/staff/order-management'+(method==='GET'?'?orderId='+encodeURIComponent(body.orderId):''),{method,signal:controller.signal,cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify(body)}:{})});}finally{clearTimeout(timer);}const data=await r.json();
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);let r;try{r=await fetch(base+'/staff/order-management'+(method==='GET'?'?'+new URLSearchParams(body):''),{method,signal:controller.signal,cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify(body)}:{})});}finally{clearTimeout(timer);}const data=await r.json();
  if(token!==window.Auth.getToken('accessToken')){current=null;pending=null;content.replaceChildren();throw Error('تغير حساب الموظف. افتح إدارة الطلب مجددًا.');}
  if(!r.ok)throw Error(errors[data.error]||'تعذر تأكيد نتيجة الإجراء. حدّث البيانات؛ إذا أعدت المحاولة فستُستخدم هوية العملية نفسها.');return data;
 }
 function link(orderId){const a=text('a','متابعة قضايا الطلب والإلغاء');a.href='order-exceptions.html?orderId='+encodeURIComponent(orderId);return a;}
 function button(label,fn){const b=text('button',label);b.type='button';b.style.cssText='padding:12px;margin:6px;border:1px solid #ccd8e8;border-radius:10px;background:#082c63;color:white;font:inherit';b.onclick=fn;return b;}
+function openNumberSearch(){
+ if(busy)return;
+ const run=++epoch;
+ current=null;pending=null;title.textContent='البحث برقم الطلب القصير';message.textContent='';
+ const form=document.createElement('form');
+ function field(label,name,type,max){
+  const input=document.createElement('input');input.name=name;input.type=type;input.required=true;
+  if(max)input.maxLength=max;
+  const row=text('label',label+' ');row.style.display='block';row.append(input);form.append(row);
+  return input;
+ }
+ const number=field('رقم الطلب','storeOrderNumber','text',17);
+ number.inputMode='numeric';
+ field('معرّف الفرع','branchId','text',150);
+ field('تاريخ الطلب بتوقيت بغداد','businessDate','date');
+ const submit=button('بحث',null);submit.type='submit';form.append(submit);content.replaceChildren(form);
+ if(!dialog.open)dialog.showModal();
+ form.onsubmit=async event=>{
+  event.preventDefault();if(busy)return;
+  const query=Object.fromEntries(new FormData(form));query.branchId=query.branchId.trim();
+  busy=true;close.disabled=true;submit.disabled=true;message.textContent='جارٍ البحث…';
+  try{
+   const found=await api('GET',query);if(run!==epoch)return;
+   const reference=text('p','الطلب #'+found.storeOrderNumber+' · '+found.businessDate);
+   const original=text('p',found.orderNumber||found.orderId);original.dir='ltr';
+   content.replaceChildren(reference,original,button('فتح تفاصيل الطلب',()=>open(found.orderId)));
+   message.textContent='';
+  }catch(e){if(run===epoch)message.textContent=e.message;}
+  finally{busy=false;close.disabled=false;submit.disabled=false;}
+ };
+ number.focus();
+}
+Object.assign(errors,{
+ INVALID_STORE_ORDER_REFERENCE:'تحقق من رقم الطلب ومعرّف الفرع والتاريخ.',
+ STORE_ORDER_NOT_FOUND:'لم يُعثر على طلب بهذا الرقم في الفرع والتاريخ المحددين.',
+});
+if(ordersTable)ordersTable.before(button('البحث برقم طلب قصير',openNumberSearch));
 function render(item){
  current=item;title.textContent='إدارة الطلب '+item.orderNumber;content.replaceChildren();
  const labels={arrived_at_store:'وصل السائق إلى المطعم',ready_for_pickup:'جاهز للاستلام',assigned:'مسند إلى سائق',accepted:'قبله السائق',heading_to_store:'السائق في طريقه للمطعم',pending:'بانتظار المطعم',confirmed:'مؤكد',preparing:'قيد التحضير',picked_up:'استلمه السائق',out_for_delivery:'قيد التوصيل',delivered:'تم التسليم',cancelled:'ملغى'};

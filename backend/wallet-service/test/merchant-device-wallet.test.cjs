@@ -29,7 +29,7 @@ function fixture(){
   throw Error('unexpected mutation '+name);
  };
  const event=(kind='balance',query={})=>({path:'/wallet/branch-device/'+kind,httpMethod:'GET',headers:{Authorization:'Bearer b:'+d+':'+secret,'X-Staff-Session':s+':'+sessionSecret},queryStringParameters:{businessId:'b',...query},requestContext:{authorizer:{userType:'merchant',userId:'owner',financeManager:true}}});
- return {event,read:(kind='balance',query={})=>readMerchantDeviceWallet(event(kind,query)),calls,audits,activities,failActivity:()=>activityFailure=true,member:get(T,{pk,sk:'MEMBER#employee'}),device:get(T,{pk,sk:'DEVICE#'+d}),policy:get('staging-PlatformStaff',{pk:'OPERATIONAL_SETTINGS#MERCHANT_STAFF_PERMISSIONS',sk:'CURRENT'}),rows,race:()=>race=true,failAudit:()=>auditFailure=true};
+ return {event,read:(kind='balance',query={})=>readMerchantDeviceWallet(event(kind,query)),calls,audits,activities,failActivity:()=>activityFailure=true,member:get(T,{pk,sk:'MEMBER#employee'}),device:get(T,{pk,sk:'DEVICE#'+d}),policy:get('staging-PlatformStaff',{pk:'OPERATIONAL_SETTINGS#MERCHANT_STAFF_PERMISSIONS',sk:'CURRENT'}),session:get(T,{pk,sk:'STAFF_SESSION#'+s}),rows,race:()=>race=true,failAudit:()=>auditFailure=true};
 }
 const walletCalls=f=>f.calls.filter(c=>[TABLES.WALLETS,TABLES.LEDGER].includes(c.input.TableName));
 test('real canonical device/session guard reads a narrow balance and logs sensitive access without PIN data',async()=>{const f=fixture(),r=await f.read();assert.equal(r.availableBalance,15000);assert.equal(r.secretPayment,undefined);assert.equal(r.ownerId,undefined);assert.equal(f.audits.length,1);assert.equal(f.audits[0].actorId,'employee');assert.equal(f.audits[0].policyVersion,1);assert.ok(!runtimeAttributes.includes('digest'));const pin=f.calls.find(c=>c.input.Key?.sk==='PIN#employee');assert.ok(pin.input.ProjectionExpression);assert.ok(!Object.values(pin.input.ExpressionAttributeNames).includes('digest'));assert.ok(!JSON.stringify(f.audits).includes('tokenHash'));});
@@ -108,4 +108,44 @@ test('bundling may rename the SDK class without bypassing the PIN projection',as
  const original=GetCommand.name;
  try{Object.defineProperty(GetCommand,'name',{value:'BundledGetCommand',configurable:true});const f=fixture();await f.read();const pin=f.calls.find(c=>c.input.Key?.sk==='PIN#employee');assert.ok(pin.input.ProjectionExpression);assert.equal(Object.values(pin.input.ExpressionAttributeNames).includes('digest'),false);}
  finally{Object.defineProperty(GetCommand,'name',{value:original,configurable:true});}
+});
+
+test('personal merchant reads use the live membership and audit before release without a device or PIN',async()=>{
+ const f=fixture();
+ const event=f.event();
+ event.path='/wallet/merchant-staff/balance';
+ event.headers={};
+ event.requestContext.authorizer={userType:'merchant',userId:'employee',personalStaffWallet:'true'};
+ const balance=await readMerchantDeviceWallet(event);
+ assert.equal(balance.availableBalance,15000);
+ assert.equal(f.audits[0].accessChannel,'PERSONAL_STAFF');
+ assert.equal(f.audits[0].actorId,'employee');
+ assert.equal(f.audits[0].deviceId,undefined);
+ assert.ok(f.calls.every(call=>!(/^(DEVICE|PIN|STAFF_SESSION)#/.test(call.input.Key?.sk||''))));
+ f.race();
+ await assert.rejects(readMerchantDeviceWallet(event),e=>e.code==='VERSION_OR_STATE_CONFLICT');
+ assert.equal(f.audits.length,1);
+});
+
+test('personal merchant route rejects other accounts, device context and unsigned request scope',async()=>{
+ const f=fixture();
+ const event=f.event();
+ event.path='/wallet/merchant-staff/balance';
+ await assert.rejects(readMerchantDeviceWallet(event),e=>e.code==='PERMISSION_REQUIRED');
+ event.requestContext.authorizer={userType:'merchant',userId:'other',personalStaffWallet:'true'};
+ await assert.rejects(readMerchantDeviceWallet(event),e=>e.code==='PERMISSION_REQUIRED');
+ event.requestContext.authorizer.userId='employee';
+ event.queryStringParameters.businessId='foreign';
+ await assert.rejects(readMerchantDeviceWallet(event),e=>e.code==='PERMISSION_REQUIRED');
+ assert.equal(walletCalls(f).length,0);
+});
+
+
+test('staging wallet reads recheck operational eligibility of a Store Mode session',async()=>{
+ const f=fixture();
+ f.session.storeOnly=true;
+ await assert.rejects(f.read(),e=>e.code==='MEMBERSHIP_REVOKED');
+ assert.equal(walletCalls(f).length,0);
+ const read=f.calls.find(call=>call.input.Key?.sk?.startsWith('STAFF_SESSION#'));
+ assert.ok(Object.values(read.input.ExpressionAttributeNames).includes('storeOnly'));
 });

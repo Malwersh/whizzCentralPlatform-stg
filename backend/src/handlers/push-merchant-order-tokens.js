@@ -82,15 +82,16 @@ exports.sendMerchantOrderTokens = async (event) => {
     const orderNumber = body.orderNumber ? String(body.orderNumber).trim() : '';
     const businessId = body.businessId ? String(body.businessId).trim() : '';
     const businessName = body.businessName ? String(body.businessName).trim() : '';
-    const customerName = body.customerName ? String(body.customerName).trim() : '';
-    const totalAmount = body.totalAmount;
 
     if (!tokens.length) return badRequest('Missing tokens');
     if (!action) return badRequest('Missing action');
     if (!orderId) return badRequest('Missing orderId');
 
+    if (process.env.STAGE === 'staging') {
+      return require('./push-merchant-order').sendToRegisteredMerchantOrderTokens(event, tokens);
+    }
     const title = titleForAction(action);
-    const bodyText = bodyForAction({ action, orderNumber: orderNumber || orderId, businessName, customerName, totalAmount });
+    const bodyText = bodyForAction({ action, orderNumber: orderNumber || orderId, businessName });
 
     const data = toStringMap({
       type: 'merchant_order',
@@ -140,15 +141,12 @@ exports.sendMerchantOrderTokens = async (event) => {
     const result = await messaging.sendEachForMulticast(payload);
 
     const failures = [];
-    result.responses.forEach((r, i) => {
+    result.responses.forEach((r) => {
       if (!r.success) {
         const err = r.error;
         failures.push({
-          token: tokens[i],
           code: err?.code,
-          errorInfoCode: err?.errorInfo?.code,
-          errorInfoMessage: err?.errorInfo?.message,
-          message: err?.message || String(err)
+          errorInfoCode: err?.errorInfo?.code
         });
       }
     });

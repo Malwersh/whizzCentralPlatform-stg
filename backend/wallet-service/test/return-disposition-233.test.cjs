@@ -10,3 +10,16 @@ test('only live branch owner can record readiness; statement does not authorize 
 test('explicit scoped staff authorization follows owner readiness, is immutable and enables actual arrival once',async()=>{const x=await fixture(),before=money(x.f);await x.ownerApi.recordReadiness(consent(x));const v=command(x);await assert.rejects(x.admin({...v,returnFeasibleConfirmed:false}));const r=await x.admin(v);assert.equal(r.status,'RETURNING');assert.equal(x.f.get('WizzOrders',key).returnStatus,'RETURNING');assert.equal(x.record().disposition.authorizedBy,'staff1');assert.equal((await x.admin(v)).replayed,true);await assert.rejects(x.admin({...v,reason:'محاولة تعديل القرار بنفس المرجع'}));assert.equal(money(x.f),before);await x.returns.arriveReturn({...x.v,returnId:x.r.returnId});assert.equal(x.record().status,'ARRIVED_AT_BRANCH');assert.equal(money(x.f),before);});
 test('owner transfer and employee revocation races cannot authorize a stale disposition',async()=>{for(const revoke of [false,true]){const x=await fixture(),before=money(x.f);await x.ownerApi.recordReadiness(consent(x));x.f.beforeCommit=()=>{if(revoke)x.f.get('staging-PlatformStaff',pk).version++;else x.f.get('WhizzMerchants_Businesses',{businessId:'branch1'}).ownerId='changed';};await assert.rejects(x.admin(command(x)));assert.equal(x.record().status,'REQUESTED');assert.equal(x.f.get('WizzOrders',key).returnStatus,'REQUESTED');assert.equal(money(x.f),before);}});
 test('staff kind without server authority cannot authorize and arbitrary funding or actor fields are rejected',async()=>{const x=await fixture();await x.ownerApi.recordReadiness(consent(x));const v={...x.v,returnId:x.r.returnId,expectedVersion:2,decisionId:'decision1',reason:'صلاحية صريحة مطلوبة',returnFeasibleConfirmed:true};await assert.rejects(createReturnDisposition({...x.base,authenticate:async()=>staff}).authorizeReturn(v),/FORBIDDEN/);await assert.rejects(x.admin({...command(x),approvedBy:'forged',amount:2500}),/INVALID_EXCEPTION_CASE_ACTION/);});
+
+test('delegated readiness records the manager but preserves owner proof and financial state',async()=>{
+ const x=await fixture(),before=money(x.f),actor={kind:'MERCHANT_OPERATOR',subjectId:'manager1',ownerId:'owner1',branchId:'branch1',deviceId:'device1',sessionId:'session1'};
+ const options={...x.base,authenticate:async()=>actor};
+ await assert.rejects(createReturnDisposition(options).recordReadiness(consent(x)),/UNAUTHORIZED/);
+ const api=createReturnDisposition({...options,authorizeMerchantOperator:x.authority.authorizeStaff});
+ await api.recordReadiness(consent(x));
+ const proof=x.record().branchReadiness;
+ assert.equal(proof.ownerId,'owner1');
+ assert.equal(x.f.get('staging-Holds',{orderId:'order1',sk:'CASE_EVIDENCE#'+proof.evidenceId}).actorId,'manager1');
+ assert.equal(money(x.f),before);
+ assert.equal((await x.admin(command(x))).status,'RETURNING');
+});

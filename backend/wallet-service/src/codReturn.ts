@@ -15,12 +15,12 @@ import {returnResolution,merchantReturnResolution} from './orderExceptionPolicy'
 import { codIntegrationEvent } from './codIntegrationEvent';
 import { randomUUID } from 'crypto';
 import { DynamoDBDocumentClient, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
-import { createCodFlowContext, ReturnActor } from './codFlowContext';
+import { createCodFlowContext, ReturnActor, AuthorizeMerchantOperator } from './codFlowContext';
 import { prepareCodRelease } from './financialRelease';
 import { quoteHash, quoteEntityIdValid } from './deliveryQuoteRecord';
 import { readMoney, toWholeIqdExact } from './money';
 import { detach, equal, strongGet, exactCheck, updateChecked, FinancialRow as Row } from './driverFinancialTransaction';
-export type { ReturnActor } from './codFlowContext';
+export type { ReturnActor, AuthorizeMerchantOperator } from './codFlowContext';
 const fail=(code='COD_RETURN_CONFLICT'):never=>{throw Object.assign(Error(code),{code});};
 const whole=(v:unknown)=>toWholeIqdExact(readMoney(v));
 function set(check:Row,values:Row){const names:Row={},args:Row={};const parts=Object.entries(values).map(([k,v],i)=>{names['#u'+i]=k;args[':u'+i]=v;return '#u'+i+'=:u'+i;});return updateChecked(check,'SET '+parts.join(', '),names,args);}
@@ -34,10 +34,10 @@ function input(value:unknown,fields:string[]){
  * No refunds, driver earnings, automatic responsibility allocation, or implicit timers.
  * The injected authenticator MUST validate original credentials, never a caller's role/subject fields.
  */
-export function createStagingCodReturn(options:{db:Pick<DynamoDBDocumentClient,'send'>;authenticate:()=>Promise<ReturnActor>;now?:()=>number;enableDeliveryFunding?:boolean;enableFullCash?:boolean;returnRouter?:any}){
+export function createStagingCodReturn(options:{db:Pick<DynamoDBDocumentClient,'send'>;authenticate:()=>Promise<ReturnActor>;now?:()=>number;enableDeliveryFunding?:boolean;enableFullCash?:boolean;returnRouter?:any;authorizeMerchantOperator?:AuthorizeMerchantOperator}){
  const T=financialDispatchTables(),merchantPlatform=checkoutTables().platform;
  const {db,authenticate}=options,now=options.now??Date.now;
- const context=createCodFlowContext({db,authenticate,now,enableDeliveryFunding:options.enableDeliveryFunding,enableFullCash:options.enableFullCash});
+ const context=createCodFlowContext({...options,now});
  const orderFence=(c:Awaited<ReturnType<typeof context>>)=>exactCheck(T.orders,c.key,c.order,[...new Set([...Object.keys(c.order),'cashReviewVerifiedCollection','cashReturnClearance','openPaymentClaimId','financialOutcome','returnStatus','returnCaseId','cancellationStatus','cancellationRequestId','deletionRequestId','deletedAt','deletionStatus','isDeleted','cashCollected','cashCollectedAmount'])]);
  function audit(c:Awaited<ReturnType<typeof context>>,action:string,eventId:string){return {Put:{TableName:T.audit,Item:{datePartition:'date#'+c.timestamp.slice(0,10).replace(/-/g,''),sk:c.timestamp+'#'+eventId,
   logId:eventId,action,orderId:c.order.orderId,branchId:c.offer.branchId,returnId:c.returnId,actorId:c.actor.subjectId,actorKind:c.actor.kind,createdAt:c.timestamp},ConditionExpression:'attribute_not_exists(sk)'}};}
@@ -107,7 +107,7 @@ export function createStagingCodReturn(options:{db:Pick<DynamoDBDocumentClient,'
   let r=c.record;const acceptance=await strongGet(db,merchantPlatform,acceptanceKey(c.offer.branchId));
   if(r.entitlementsPosted?.merchantCompensationIqd){const p=await strongGet(db,T.holds,{orderId:v.orderId,sk:'MERCHANT_PAYABLE'});if(p?.status==='PAID'){const journal=await strongGet(db,merchantPlatform,{pk:'MERCHANT_PAYOUT_PAID#'+p.paidPayoutId,sk:'META'});verifyMerchantPayoutJournal(journal!,c.offer.branchId,p);r={...r,exceptionResolution:{...r.exceptionResolution,merchantCompensation:{...r.exceptionResolution.merchantCompensation,paymentStatus:'PAID',paidAt:p.paidAt}}};}}
   return {success:true,kind:'COD_RETURN_CASE',orderId:v.orderId,offerId:v.offerId,attempt:v.attempt,branchId:c.offer.branchId,returnId:c.returnId,
-   itemManifest:r.itemManifest??null,itemReceipt:r.itemReceipt??null,status:r.status,version:r.version,taskCompleted:c.order.status==='returned',holdStatus:c.order.holdStatus,automaticReturnAcceptance:{enabled:acceptance?.enabled===true&&acceptance?.ownerId===c.branch.ownerId&&acceptance?.termsVersion==='RETURN_ACCEPTANCE_V1'},handoverIssue:r.handoverIssue??null,branchReadiness:r.branchReadiness??null,disposition:r.disposition??null,reason:r.reason,cashCollected:r.cashCollected,createdAt:r.createdAt,arrivedAt:r.arrivedAt??null,
+   itemManifest:r.itemManifest??null,itemReceipt:r.itemReceipt??null,...(r.itemCustodyPlan&&c.actor.kind==='MERCHANT_OPERATOR'?{continuation:{plan:true}}:{}),status:r.status,version:r.version,taskCompleted:c.order.status==='returned',holdStatus:c.order.holdStatus,automaticReturnAcceptance:{enabled:acceptance?.enabled===true&&acceptance?.ownerId===c.branch.ownerId&&acceptance?.termsVersion==='RETURN_ACCEPTANCE_V1'},handoverIssue:r.handoverIssue??null,branchReadiness:r.branchReadiness??null,disposition:r.disposition??null,reason:r.reason,cashCollected:r.cashCollected,createdAt:r.createdAt,arrivedAt:r.arrivedAt??null,
    ...(r.exceptionResolution?{resolution:merchantReturnResolution(r)}:{}),
    confirmation:r.confirmedAt?{allItemsReceived:r.allItemsReceived,condition:r.condition,driverResponsibility:r.driverResponsibility,confirmedAt:r.confirmedAt}:null};
  },
@@ -154,7 +154,7 @@ export function createStagingCodReturn(options:{db:Pick<DynamoDBDocumentClient,'
     ]));
   }
   if(savedCase.exceptionResolution){const active=(result.status==='CONFIRMED'||physicalReceipt)&&savedCase.casePolicySnapshot?casePhase(savedCase.casePolicySnapshot,'FINANCIAL',c.timestamp):savedCase.activePhase;ops.push(await exceptionCaseIndexOperation(db,{caseId:savedCase.exceptionResolution.caseId,orderId:v.orderId,caseKey:c.returnKey.sk,caseType:'COD_DELIVERY_EXCEPTION',state:result.status==='CONFIRMED'?'SETTLEMENT_PENDING':'MANUAL_REVIEW',open:true,at:c.timestamp,branchId:c.offer.branchId,dueAt:active?.responseDueAt??c.timestamp}));}
-  ops.push(set(exactCheck(T.holds,c.returnKey,savedCase),{status:result.status,version:savedCase.version+1,...(taskCompletion?{taskCompletion}:{}),...(itemResult?{itemReceipt:itemResult.receipt}:{}),confirmationDigest:fingerprint,confirmedBy:c.actor.subjectId,confirmedAt:c.timestamp,
+  ops.push(set(exactCheck(T.holds,c.returnKey,savedCase),{status:result.status,version:savedCase.version+1,...(taskCompletion?{taskCompletion}:{}),...(itemResult?{itemReceipt:itemResult.receipt}:{}),confirmationDigest:fingerprint,confirmedBy:c.actor.subjectId,...(c.actor.kind==='MERCHANT_OPERATOR'?{confirmationAuthority:{kind:c.actor.kind,ownerId:c.branch.ownerId,deviceId:c.actor.deviceId,sessionId:c.actor.sessionId}}:{}),confirmedAt:c.timestamp,
    ...(clean&&savedCase.handoverIssue?{handoverIssue:{...savedCase.handoverIssue,state:'RESOLVED_BY_OWNER_RECEIPT',resolvedAt:c.timestamp}}:{}),allItemsReceived:v.allItemsReceived,condition:v.condition,driverResponsibility:v.driverResponsibility,receipt:result,updatedAt:c.timestamp,...((result.status==='CONFIRMED'||physicalReceipt)&&savedCase.casePolicySnapshot?{phaseHistory:[...(savedCase.phaseHistory??[]),{...savedCase.activePhase,respondedAt:c.timestamp,responseSource:'MERCHANT_RECEIPT'}],activePhase:casePhase(savedCase.casePolicySnapshot,'FINANCIAL',c.timestamp)}:{}),...(savedCase.exceptionResolution?{exceptionResolution:returnResolution(c.order,c.offer,{...savedCase,...(itemResult?{itemReceipt:itemResult.receipt}:{}),allItemsReceived:v.allItemsReceived,condition:v.condition,confirmedAt:c.timestamp},result.status,c.timestamp)}:{})}),
    audit(c,clean?'COD_RETURN_CONFIRMED':'COD_RETURN_REVIEW_REQUIRED',c.returnId+':RECEIPT'));
   const recovered=await commit(c,ops,async()=>{const r=await strongGet(db,T.holds,c.returnKey);return r?.confirmationDigest===fingerprint&&r.confirmedBy===c.actor.subjectId?{...r.receipt,replayed:true}:null;});return recovered??result;

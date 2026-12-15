@@ -106,3 +106,18 @@ test('a competing confirmation completing during preflight hold reads returns it
  f.db.send=async c=>{if(c instanceof GetCommand&&c.input.TableName==='staging-Holds'&&c.input.Key.sk==='HOLD'&&!once){once=true;await service(f,owner).confirmReceipt(v);}return send(c);};
  assert.equal((await service(f,owner).confirmReceipt(v)).replayed,true);assert.equal(w(f,'WALLET#DRIVER#driver1').version,3);
 });
+
+test('delegated physical receipt is branch-bound and releases the existing hold only once',async()=>{
+ const f=await ready('4000',2000,1000),v=await arrived(f);
+ const actor={kind:'MERCHANT_OPERATOR',subjectId:'operator1',ownerId:'owner1',branchId:'branch1',deviceId:'device1',sessionId:'session1'};
+ const service=who=>createStagingCodReturn({db:f.db,now:()=>f.time,authenticate:async()=>who,
+  authorizeMerchantOperator:async()=>[{ConditionCheck:{TableName:'staging-AccountDeletion',Key:{pk:'ACCOUNT_LIFECYCLE#MERCHANT#operator1',sk:'META'},ConditionExpression:'attribute_not_exists(pk)'}}]});
+ await assert.rejects(service({...actor,branchId:'another'}).confirmReceipt(v),/FORBIDDEN/);
+ const api=service(actor);
+ assert.equal((await api.confirmReceipt(v)).holdReleased,true);
+ assert.equal(record(f).confirmedBy,'operator1');
+ assert.equal(record(f).confirmationAuthority.ownerId,'owner1');
+ const after=structuredClone(w(f,'WALLET#DRIVER#driver1'));
+ assert.equal((await api.confirmReceipt(v)).replayed,true);
+ assert.deepEqual(w(f,'WALLET#DRIVER#driver1'),after);
+});

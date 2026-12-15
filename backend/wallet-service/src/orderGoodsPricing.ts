@@ -76,6 +76,7 @@ export function createStagingOrderGoodsPricing(options: { db: Pick<DynamoDBDocum
       if(liveStock!==undefined&&liveStock<quantities.get(item.productId)!)return fail('GOODS_UNAVAILABLE');
       let unitPrice: Money, lineTotal: Money;
       const optionSummary: string[] = [];
+      const optionPrices: {label: string; unitChargeMinor: number}[] = [];
       try {
         if (typeof product.price !== 'number' || !Number.isFinite(product.price) || product.price <= 0 || product.price > 1000000000) return fail('GOODS_PRICING_UNSUPPORTED');
         // Convert decimal text exactly, with at most three decimals. No floating multiplication/rounding.
@@ -99,9 +100,11 @@ export function createStagingOrderGoodsPricing(options: { db: Pick<DynamoDBDocum
             const maxQuantity = option.maxQuantity ?? (allowsQuantity ? MAX_BRANCH_OPTION_UNITS : 1);
             if (quantity > maxQuantity) return fail('INVALID_GOODS_SELECTION');
             const paid = Math.max(0, quantity - (option.includedQuantity ?? 0));
-            unitPrice = addMoney(unitPrice, multiplyMoney(parseIqd(String(option.extraUnitPrice ?? option.extraPrice)), paid, 1, 'EXACT'));
-            const label = `${group.title}: ${option.name}`;
-            optionSummary.push(allowsQuantity ? `${label} × ${quantity}` : label);
+            const charge = multiplyMoney(parseIqd(String(option.extraUnitPrice ?? option.extraPrice)), paid, 1, 'EXACT');
+            unitPrice = addMoney(unitPrice, charge);
+            const label = `${group.title}: ${option.name}${allowsQuantity ? ` × ${quantity}` : ''}`;
+            optionSummary.push(label);
+            optionPrices.push({label, unitChargeMinor: charge.minorAmount});
           }
         }
 
@@ -123,7 +126,7 @@ export function createStagingOrderGoodsPricing(options: { db: Pick<DynamoDBDocum
       if(publishedVersion)conditions.push({ConditionCheck:{TableName:TABLE,Key:{productId:item.productId},ConditionExpression:'businessId=:b AND isAvailable=:yes AND attribute_not_exists(deletedAt) AND (attribute_not_exists(isDeleted) OR isDeleted=:no)',ExpressionAttributeValues:{':b':branchId,':yes':true,':no':false}}});
       pinnedProducts.add(item.productId);
       }
-      lines.push({ ...item,...(item.selectedOptions?{lineId:'CONFIG#'+quoteHash({productId:item.productId,selectedOptions:item.selectedOptions})}:{}), ...(optionSummary.length ? {optionSummary} : {}), unitPrice,lineTotal });
+      lines.push({ ...item,...(item.selectedOptions?{lineId:'CONFIG#'+quoteHash({productId:item.productId,selectedOptions:item.selectedOptions})}:{}), ...(optionSummary.length ? {optionSummary,optionPrices} : {}), unitPrice,lineTotal });
       if (!categories.has(product.categoryId)) {
         const categoryFields = ['categoryId', 'businessId', 'isActive', 'is_active'];
         const categoryNames = Object.fromEntries(categoryFields.map((f, i) => ['#c' + i, f]));

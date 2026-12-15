@@ -6,13 +6,15 @@ import { verifyDeliveryFundedAssignment } from './deliveryFundedOffer';
 import { verifyFinancialAssignment } from './financialAssignment';
 import { quoteHash, quoteEntityIdValid } from './deliveryQuoteRecord';
 import { detach, strongGet, exactCheck, FinancialRow as Row } from './driverFinancialTransaction';
-export type ReturnActor={kind:'DRIVER'|'MERCHANT_OWNER'|'STAFF';subjectId:string};
+export type MerchantOperator={kind:'MERCHANT_OPERATOR';subjectId:string;ownerId:string;branchId:string;deviceId:string;sessionId:string};
+export type ReturnActor={kind:'DRIVER'|'MERCHANT_OWNER'|'STAFF';subjectId:string}|MerchantOperator;
+export type AuthorizeMerchantOperator=(actor:MerchantOperator)=>Promise<Row[]>;
 const fail=(code='COD_RETURN_CONFLICT'):never=>{throw Object.assign(Error(code),{code});};
-export function createCodFlowContext(options:{db:Pick<DynamoDBDocumentClient,'send'>;authenticate:()=>Promise<ReturnActor>;now:()=>number;enableDeliveryFunding?:boolean;enableFullCash?:boolean;authorizeStaff?:(actor:ReturnActor,order:Row,branch:Row)=>Promise<Row[]>}){
+export function createCodFlowContext(options:{db:Pick<DynamoDBDocumentClient,'send'>;authenticate:()=>Promise<ReturnActor>;now:()=>number;enableDeliveryFunding?:boolean;enableFullCash?:boolean;authorizeMerchantOperator?:AuthorizeMerchantOperator;authorizeStaff?:(actor:ReturnActor,order:Row,branch:Row)=>Promise<Row[]>}){
  const T=financialDispatchTables();
  const {db,authenticate,now}=options;
  async function context(v:Row,kind:ReturnActor['kind']){
-  const actor=detach(await authenticate());if(actor.kind!==kind||!quoteEntityIdValid(actor.subjectId))return fail('UNAUTHORIZED');
+  const actor=detach(await authenticate());if((actor.kind!==kind&&!(kind==='MERCHANT_OWNER'&&actor.kind==='MERCHANT_OPERATOR'&&options.authorizeMerchantOperator))||!quoteEntityIdValid(actor.subjectId))return fail('UNAUTHORIZED');
   const key={PK:'ORDER#'+v.orderId,SK:'META'},order=await strongGet(db,T.orders,key);
   if(!order||order.orderId!==v.orderId||order.assignmentAttemptCounter!==v.attempt||order.financialAcceptance?.offerId!==v.offerId||
    order.deletedAt!=null||order.deletionStatus!=null||order.deletionRequestId!=null||order.isDeleted===true||!quoteEntityIdValid(order.driverId))return fail();
@@ -29,6 +31,11 @@ export function createCodFlowContext(options:{db:Pick<DynamoDBDocumentClient,'se
   if(v.branchId!==undefined&&v.branchId!==offer.branchId)return fail('FORBIDDEN');
   let staffGuards:Row[]=[];
   if(kind==='STAFF'){if(!options.authorizeStaff)return fail('FORBIDDEN');staffGuards=await options.authorizeStaff(actor,order,branch);if(!Array.isArray(staffGuards)||!staffGuards.length)return fail('FORBIDDEN');}
+  else if(actor.kind==='MERCHANT_OPERATOR'){
+   if(!options.authorizeMerchantOperator||actor.branchId!==offer.branchId||actor.ownerId!==branch.ownerId||actor.subjectId===subject)return fail('FORBIDDEN');
+   staffGuards=await options.authorizeMerchantOperator(actor);
+   if(!staffGuards.length)return fail('FORBIDDEN');
+  }
   else if(kind==='DRIVER'?actor.subjectId!==subject:actor.subjectId!==branch.ownerId||actor.subjectId===subject)return fail('FORBIDDEN');
   const guards:Row[]=[...staffGuards,exactCheck(T.driver,driverKey,driver),exactCheck(T.offers,offerKey,saved!),exactCheck(T.branch,branchKey,branch)];
   for(const pk of new Set(['ACCOUNT_LIFECYCLE#DRIVER#'+order.driverId,'ACCOUNT_LIFECYCLE#DRIVER#'+subject,'BUSINESS_LIFECYCLE#MERCHANT#'+offer.branchId,'ACCOUNT_LIFECYCLE#MERCHANT#'+branch.ownerId]))

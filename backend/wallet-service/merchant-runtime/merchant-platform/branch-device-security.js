@@ -8,5 +8,6 @@ function pinRecord(pin){const salt=secret();return {salt,digest:digestPin(pin,sa
 function checkPin(pin,record){const candidate=digestPin(pin,record.salt);return timingSafeEqual(Buffer.from(candidate,'hex'),Buffer.from(record.digest,'hex'));}
 function checkSecret(token,digest){return typeof token==='string'&&token.length<1024&&typeof digest==='string'&&hash(token)===digest;}
 function activeDevice(d,token,now){if(!d||d.status!=='ACTIVE'||d.expiresAt<=now||!checkSecret(token,d.tokenHash))fail('DEVICE_REVOKED',401);return d;}
-function activeSession(s,token,d,m,now){if(!s||s.status!=='ACTIVE'||s.expiresAt<=now||s.deviceId!==d.deviceId||s.deviceVersion!==d.version||s.businessId!==d.businessId||!checkSecret(token,s.tokenHash))fail('SESSION_REVOKED',401);if(!m||m.status!=='ACTIVE'||m.version!==s.membershipVersion||m.subjectId!==s.subjectId||m.businessId!==d.businessId||m.ownerId!==d.ownerId)fail('MEMBERSHIP_REVOKED',403);return s;}
-module.exports={fail,hash,secret,pinRecord,checkPin,checkSecret,activeDevice,activeSession};
+function activeDeviceSession(s,token,d,now){if(!s||s.status!=='ACTIVE'||s.expiresAt<=now||s.deviceId!==d.deviceId||s.deviceVersion!==d.version||s.businessId!==d.businessId||!checkSecret(token,s.tokenHash))fail('SESSION_REVOKED',401);}
+function activeSession(s,token,d,m,now){activeDeviceSession(s,token,d,now);if(!m||m.status!=='ACTIVE'||m.version!==s.membershipVersion||m.subjectId!==s.subjectId||m.businessId!==d.businessId||m.ownerId!==d.ownerId)fail('MEMBERSHIP_REVOKED',403);return s;}
+module.exports={fail,hash,secret,pinRecord,checkPin,checkSecret,activeDevice,activeDeviceSession,activeSession};

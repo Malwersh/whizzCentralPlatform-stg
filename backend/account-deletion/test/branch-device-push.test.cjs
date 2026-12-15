@@ -3,3 +3,14 @@ function fixture(){class GetCommand{constructor(input){this.input=input;}}const 
 test('only live bound device receives branch push and revocation blocks old tokens',async()=>{const f=fixture();a.equal(await f.run(),true);f.save('staging-MerchantPlatform',{...f.rows.get('staging-MerchantPlatform|BRANCH#b|DEVICE#d'),status:'REVOKED',version:2});a.equal(await f.run(),false);});
 test('expired device, replaced binding, owner change and deletion suppress device pushes',async()=>{for(const kind of ['expired','binding','owner','deletion']){const f=fixture();if(kind==='expired')f.rows.get('staging-MerchantPlatform|BRANCH#b|DEVICE#d').expiresAt=1;if(kind==='binding')f.rows.get('staging-MerchantPlatform|BRANCH#b|DEVICE_PUSH#d').tokenHash='other';if(kind==='owner')f.rows.get('WhizzMerchants_Businesses|b').ownerId='other';if(kind==='deletion')f.save('staging-AccountDeletion',{pk:'BUSINESS_LIFECYCLE#MERCHANT#b',sk:'META'});a.equal(await f.run(),false);}});
 test('device payload excludes person identity, customer name and amounts',()=>{const f=fixture(),r=f.api.deviceMessage({notification:{title:'طلب جديد',body:'Customer 5000 IQD'},data:{type:'merchant_order',orderId:'o',businessId:'b',subjectId:'owner',totalAmount:'5000',customerName:'Customer'}},['token']);a.equal(r.data.subjectId,undefined);a.equal(r.data.customerName,undefined);a.equal(r.data.totalAmount,undefined);a.ok(!r.notification.body.includes('5000'));});
+
+test('branch device notifications hide order details from the visible title and mark their audience',()=>{
+ const f=fixture(),message=f.api.deviceMessage({
+  notification:{title:'Order #999 for Customer',body:'5000 IQD'},
+  data:{type:'merchant_order',action:'new_order',businessId:'b',orderId:'order',subjectId:'owner'},
+ },['token']);
+ a.equal(message.notification.title,'طلب جديد');
+ a.equal(message.notification.body,'افتح جهاز الفرع لمتابعة الطلب.');
+ a.equal(message.data.audience,'branch_device');
+ a.equal(message.data.subjectId,undefined);
+});

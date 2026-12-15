@@ -107,6 +107,15 @@ provider:
             - dynamodb:ConditionCheckItem
           Resource:
             - arn:aws:dynamodb:${self:provider.region}:*:table/staging-AccountDeletion
+            - arn:aws:dynamodb:${self:provider.region}:699561669180:table/WizzCentral_PushDeviceTokens_staging
+        - Effect: Allow
+          Action: dynamodb:ConditionCheckItem
+          Resource: arn:aws:dynamodb:${self:provider.region}:699561669180:table/WhizzMerchants_Businesses
+          Condition:
+            'Null':
+              'dynamodb:Attributes': 'false'
+            'ForAllValues:StringEquals':
+              'dynamodb:Attributes': [businessId, ownerId, cognitoUserId, deletionRequestId, deletedAt, isDeleted]
         - Effect: Allow
           Action: [dynamodb:PutItem, dynamodb:GetItem]
           Resource: arn:aws:dynamodb:us-east-1:699561669180:table/staging-MerchantInbox
@@ -130,6 +139,14 @@ package:
     - 'node_modules/**'
     - '!wallet-service/**'
     - 'wallet-service/notification-worker/merchant-inbox.js'
+    - 'staff-service/notification-settings-contract.js'
+    - 'staff-service/notification-sound-assets.js'
+    - 'staff-service/operational-settings.js'
+    - 'staff-service/order-exception-case-contract.js'
+    - 'staff-service/order-exception-case-settings.js'
+    - 'staff-service/order-exception-settings-contract.js'
+    - 'staff-service/order-exception-settings.js'
+    - 'staff-service/write-workflow.js'
     - '!order-service/**'
     - '!**/.aws-sam/**'
 

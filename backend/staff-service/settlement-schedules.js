@@ -1,5 +1,5 @@
 'use strict';
-const {GetCommand,QueryCommand,ScanCommand}=require('@aws-sdk/lib-dynamodb');
+const {GetCommand,QueryCommand,ScanCommand,TransactWriteCommand}=require('@aws-sdk/lib-dynamodb');
 const {createMerchantSettlementAuthority,createMerchantSettlementScheduleWorkflow,createMerchantStatementsAdmin,createMerchantPeriodCollection}=require('./settlement-runtime');
 const {allowed}=require('./catalog');
 const {operator}=require('./write-workflow');
@@ -85,4 +85,50 @@ async function owner(ctx,subjectId,method,input,verifiedOwner){
   return result;
  });
 }
-module.exports={staff,owner,branches};
+// Called only after commercial-owner verifies the live personal Cognito session.
+async function personalStaffRead(ctx,identity,method,input){return wrap(ctx,async()=>{
+ if(method!=='GET'||!input||Object.hasOwn(input,'financialAccess'))fail('PAYOUT_PERMISSION_REQUIRED',403);
+ const runtime=require('./settlement-runtime');
+ const required=runtime.merchantSettlementPermission('GET',input);
+ const {db}=ctx,sub=identity.subjectId,id=input.branchId;
+ const policyKey={pk:'OPERATIONAL_SETTINGS#MERCHANT_STAFF_PERMISSIONS',sk:'CURRENT'};
+ const authorize=async(branchId,action)=>{
+  if(action!=='READ'||branchId!==id)fail('PAYOUT_PERMISSION_REQUIRED',403);
+  await identity.revalidate();
+  const b=await branch(db,branchId);
+  const key={pk:'BRANCH#'+branchId,sk:'MEMBER#'+sub};
+  const m=await get(db,P,key);
+  if(!m||sub===b.ownerId||m.businessId!==branchId||m.ownerId!==b.ownerId||m.subjectId!==sub||
+    m.status!=='ACTIVE'||m.permissionSchema!==2||!Number.isSafeInteger(m.version)||m.version<1||
+    !['BRANCH_MANAGER','FINANCIAL_EMPLOYEE','MANAGER','FINANCE','REPORT_READER'].includes(m.role)||
+    m.grant?.roleId!==m.role||m.grant.branchIds?.length!==1||m.grant.branchIds[0]!==branchId)
+   fail('PAYOUT_PERMISSION_REQUIRED',403);
+  const policy=await get(db,'staging-PlatformStaff',policyKey);
+  const registry=require('./staff-capabilities').REGISTRY;
+  const contract=require('./staff-permission-policy');
+  contract.validatePolicy(policy,registry);
+  const permissions=contract.effectivePermissions({...m.grant,status:m.status,version:m.version},policy,registry,branchId);
+  if(!permissions.includes('branch.read')||!permissions.includes(required))fail('PAYOUT_PERMISSION_REQUIRED',403);
+  const absent=pk=>({ConditionCheck:{TableName:D,Key:{pk,sk:'META'},ConditionExpression:'attribute_not_exists(pk)'}});
+  const guards=[
+   absent('BUSINESS_LIFECYCLE#MERCHANT#'+branchId),
+   absent('ACCOUNT_LIFECYCLE#MERCHANT#'+b.ownerId),
+   absent('ACCOUNT_LIFECYCLE#MERCHANT#'+sub),
+   {ConditionCheck:{TableName:B,Key:{businessId:branchId},ConditionExpression:'ownerId=:o AND cognitoUserId=:o AND #status=:approved AND attribute_not_exists(deletionRequestId) AND attribute_not_exists(deletedAt) AND (attribute_not_exists(isDeleted) OR isDeleted=:no)',ExpressionAttributeNames:{'#status':'status'},ExpressionAttributeValues:{':o':b.ownerId,':approved':'approved',':no':false}}},
+   {ConditionCheck:{TableName:P,Key:key,ConditionExpression:'#version=:v AND #status=:active AND subjectId=:sub AND ownerId=:o',ExpressionAttributeNames:{'#version':'version','#status':'status'},ExpressionAttributeValues:{':v':m.version,':active':'ACTIVE',':sub':sub,':o':b.ownerId}}},
+   {ConditionCheck:{TableName:'staging-PlatformStaff',Key:policyKey,ConditionExpression:'#version=:v',ExpressionAttributeNames:{'#version':'version'},ExpressionAttributeValues:{':v':policy.version}}},
+  ];
+  return {actorId:sub,owner:false,ownerId:b.ownerId,merchantStaff:true,guards,permissions:[required],
+   merchantIdentity:{subjectId:sub,name:m.displayName||'',role:m.role,roleLabel:m.grant.roleNameAr,businessId:branchId}};
+ };
+ const initial=await authorize(id,'READ');
+ const api=runtime.createMerchantPayoutApi({db:require('./settlement-orders').projectEvidenceDb(db),
+  merchantStaff:{authorize},readAccount:body=>require('./merchant-account').read(db,body,true)});
+ const result=input.view==='payout-context'
+  ?{actor:initial.merchantIdentity,can:{request:false,receive:false}}
+  :await require('./merchant-device-payouts').read(api,input);
+ await db.send(new TransactWriteCommand({TransactItems:initial.guards}));
+ await identity.revalidate();
+ return result;
+});}
+module.exports={staff,owner,branches,personalStaffRead};

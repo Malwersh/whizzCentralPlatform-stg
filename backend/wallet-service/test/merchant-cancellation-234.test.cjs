@@ -16,3 +16,48 @@ test('foreign owner, wrong branch, pickup, contradictory preparation and arbitra
 test('concurrent pickup prevents partial cancellation or financial posting',async()=>{const x=await fixture(),before=funds(x.f);x.f.beforeCommit=()=>{x.f.get('WizzOrders',key).status='picked_up';};await assert.rejects(x.api.merchantCancelUnassigned(v));assert.equal(x.f.get('staging-Holds',{orderId:'order1',sk:'MERCHANT_CANCELLATION'}),undefined);assert.equal(x.f.get('staging-Holds',{orderId:'order1',sk:'FINANCIAL_OUTCOME'}),undefined);assert.equal(funds(x.f),before);});
 
 test('branch deletion racing the command blocks cancellation with no partial release',async()=>{const x=await fixture(),before=funds(x.f);x.f.beforeCommit=()=>x.f.put('staging-AccountDeletion',{pk:'BUSINESS_LIFECYCLE#MERCHANT#branch1',sk:'META',status:'PENDING'});await assert.rejects(x.api.merchantCancelUnassigned(v));assert.equal(x.f.get('staging-Holds',{orderId:'order1',sk:'MERCHANT_CANCELLATION'}),undefined);assert.equal(funds(x.f),before);});
+
+test('delegated cancellation preserves owner proof, audits the operator, and rejects a revoked grant at commit',async()=>{
+ const actor={kind:'MERCHANT_OPERATOR',subjectId:'manager1',ownerId:'owner1',branchId:'branch1',deviceId:'device1',sessionId:'session1'};
+ const {exactCheck}=require('../dist/driverFinancialTransaction');
+ const grantKey={pk:'OPERATIONAL_SETTINGS#MERCHANT_STAFF_PERMISSIONS',sk:'CURRENT'};
+ for(const revoke of [true,false]){
+  const x=await fixture(),before=funds(x.f);
+  x.f.put('staging-PlatformStaff',{...grantKey,version:1});
+  const service=createCustomerCancellation({...x.options,authenticate:async()=>actor,
+   authorizeMerchantOperator:async()=>[exactCheck('staging-PlatformStaff',grantKey,x.f.get('staging-PlatformStaff',grantKey))]});
+  await assert.rejects(service.merchantCancelUnassigned({...v,branchId:'another'}),/FORBIDDEN/);
+  if(revoke){
+   x.f.beforeCommit=()=>{x.f.get('staging-PlatformStaff',grantKey).version++;};
+   await assert.rejects(service.merchantCancelUnassigned(v));
+   assert.equal(x.f.get('WizzOrders',key).status,'preparing');
+  }else{
+   await service.merchantCancelUnassigned(v);
+   const row=x.f.get('staging-Holds',{orderId:'order1',sk:'MERCHANT_CANCELLATION'});
+   assert.equal(row.actorId,'manager1');
+   assert.equal(row.merchantRetentionProof.ownerId,'owner1');
+   assert.equal((await service.merchantCancelUnassigned(v)).replayed,true);
+  }
+  assert.equal(funds(x.f),before);
+ }
+});
+
+test('assigned cancellation by delegated manager records the actor and releases collateral exactly once',async()=>{
+ const x=await fixture(true),actor={kind:'MERCHANT_OPERATOR',subjectId:'manager1',ownerId:'owner1',branchId:'branch1',deviceId:'device1',sessionId:'session1'};
+ const fields={branchId:'branch1',orderId:'order1',offerId:x.o.financialAcceptance.offerId,attempt:1,goodsRetainedByBranch:true,cashCollected:false};
+ const options={...x.options,authenticate:async()=>actor,cancelActorKind:'MERCHANT_OPERATOR',reassignmentWindowSeconds:120,
+  authorizeMerchantOperator:async()=>[{ConditionCheck:{TableName:'staging-AccountDeletion',Key:{pk:'ACCOUNT_LIFECYCLE#MERCHANT#manager1',sk:'META'},ConditionExpression:'attribute_not_exists(pk)'}}]};
+ const before=funds(x.f);
+ await assert.rejects(createStagingCodReassignment(options).cancelBeforePickup(fields),/CANCELLATION_REASON_REQUIRED/);
+ assert.equal(funds(x.f),before);
+ const service=createStagingCodReassignment({...options,
+  merchantCancellation:{reason:v.reason,preparationState:'READY',idempotencyKey:v.idempotencyKey}});
+ await service.cancelBeforePickup(fields);
+ const row=x.f.get('staging-Holds',{orderId:'order1',sk:'MERCHANT_CANCELLATION'});
+ assert.equal(row.actorId,'manager1');
+ assert.equal(row.merchantRetentionProof.ownerId,'owner1');
+ assert.equal(row.settlementStatus,'REVIEW');
+ const after=funds(x.f);
+ assert.equal((await service.cancelBeforePickup(fields)).replayed,true);
+ assert.equal(funds(x.f),after);
+});

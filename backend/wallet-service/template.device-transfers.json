@@ -140,6 +140,8 @@
                         "sessionId",
                         "membershipVersion",
                         "pinVersion",
+                        "actorType",
+                        "storeOnly",
                         "tokenHash",
                         "expiresAt",
                         "deletionRequestId"

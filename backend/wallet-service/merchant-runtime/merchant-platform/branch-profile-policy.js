@@ -24,10 +24,13 @@ function capabilities(context){
 function view(branch,context){
  if(!branch||branch.businessId!==context.branchId||branch.deletionRequestId)fail('BRANCH_UNAVAILABLE');
  const rights=capabilities(context);
+ return {business:projectBusiness(branch),capabilities:rights};
+}
+function projectBusiness(branch){
  // Explicit public operational projection: never return owner identity, documents,
  // settlement fields, person email, tokens or an arbitrary future database field.
  const fields=['businessId','businessName','name','businessTypeId','businessType','businessTypeLabelAr','description','website','businessPhotoUrl','phoneNumber','address','regionId','regionPath','status','reviewStatus','isActive','acceptingOrders','operatingStatus','platformSuspended','updatedAt'];
- return {business:Object.fromEntries(fields.filter(k=>branch[k]!==undefined).map(k=>[k,branch[k]])),capabilities:rights};
+ return Object.fromEntries(fields.filter(k=>branch[k]!==undefined).map(k=>[k,branch[k]]));
 }
 function assertAction(context,action){
  const c=capabilities(context);
@@ -36,4 +39,4 @@ function assertAction(context,action){
  return true;
 }
 function assertOptionalGrant(permission){if(!OPTIONAL.includes(permission)||OWNER_ONLY.includes(permission))fail('NON_DELEGABLE_PERMISSION');return true;}
-module.exports={capabilities,view,assertAction,assertOptionalGrant};
+module.exports={capabilities,view,projectBusiness,assertAction,assertOptionalGrant};

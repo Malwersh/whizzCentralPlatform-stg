@@ -152,6 +152,8 @@ test('included units are free per meal and quantities above the option limit are
  assert.deepEqual(extra.lines[0].unitPrice, m('4500'));
  assert.deepEqual(extra.goodsGross, m('9000'));
  assert.deepEqual(extra.lines[0].optionSummary, ['Sides: بيبسي × 3']);
+ assert.deepEqual(extra.lines[0].optionPrices, [{label:'Sides: بيبسي × 3',unitChargeMinor:2000000}]);
+ assert.equal(included.lines[0].optionPrices[0].unitChargeMinor,0);
  assert.notEqual(included.lines[0].lineId, extra.lines[0].lineId);
  await rejects(reader.price(selection(items(4))), 'INVALID_GOODS_SELECTION');
 });

@@ -39,6 +39,25 @@ class MerchantWalletBoundaries(unittest.TestCase):
         identity = template['Resources']['WalletServiceApi']['Properties']['Auth']['Authorizers']['WalletAuthorizer']['Identity']
         self.assertEqual(identity['ReauthorizeEvery'], '0')
 
+    def test_personal_staff_wallet_routes_use_the_restricted_staging_reader(self):
+        resources = yaml.load(Path('template.yaml').read_text(), Loader=yaml.BaseLoader)['Resources']
+        routes = {k: v for k, v in resources.items()
+                  if k.startswith('MerchantStaffWalletApi') and v['Type'] == 'AWS::ApiGateway::Method'}
+        self.assertEqual(len(routes), 4)
+        self.assertEqual({resources[v['Properties']['ResourceId']]['Properties']['PathPart']
+                          for v in routes.values()}, {'balance', 'transactions', 'statement', 'sales-report'})
+        for route in routes.values():
+            self.assertEqual(route['Condition'], 'IsSandboxStaging')
+            properties = route['Properties']
+            self.assertEqual(properties['HttpMethod'], 'GET')
+            self.assertEqual(properties['AuthorizerId'], '2bqq12')
+            self.assertEqual(properties['AuthorizationType'], 'CUSTOM')
+            self.assertIn('${MerchantDeviceWalletFunction.Arn}', properties['Integration']['Uri'])
+        permission = resources['MerchantStaffWalletApiInvoke']
+        self.assertEqual(permission['Condition'], 'IsSandboxStaging')
+        self.assertEqual(permission['Properties']['FunctionName'], 'MerchantDeviceWalletFunction')
+        self.assertTrue(permission['Properties']['SourceArn'].endswith('/staging/GET/wallet/merchant-staff/*'))
+
     def test_transfers_have_separate_scoped_write_role_and_no_wallet_creation_or_deletion(self):
         import json
         template = json.loads(Path('template.device-transfers.json').read_text())

@@ -2,7 +2,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {handle}=require('../commercial-owner');
 const event=()=>({action:'commercial_owner',accessToken:'test-not-a-token',httpMethod:'GET',input:{businessId:'branch'}});
-const context=()=>({enabled:true,verify:async()=>({sub:'owner',auth_time:Math.floor(Date.now()/1000)}),cognito:{send:async()=>({UserAttributes:[{Name:'sub',Value:'owner'},{Name:'phone_number_verified',Value:'true'}]})},db:{send:async()=>({})}});
+const context=()=>({enabled:true,financialSessionTable:'staging-MerchantPlatform',payoutOtp:{secret:async()=>assert.fail('Must not read OTP secrets'),send:async()=>assert.fail('Must not send OTP')},verify:async()=>({sub:'owner',auth_time:Math.floor(Date.now()/1000)}),cognito:{send:async()=>({UserAttributes:[{Name:'sub',Value:'owner'},{Name:'phone_number_verified',Value:'true'}]})},db:{send:async()=>({})}});
 test('disabled owner route does not validate or forward credentials',async()=>{const c=context();c.enabled=false;c.verify=()=>{throw Error('must not run');};assert.equal((await handle(c,event())).code,'COMMERCIAL_MANAGEMENT_DISABLED');});
 test('forged principal, unverified phone and expired token cannot reach commercial storage',async()=>{
  for(const mode of ['sub','phone','token']){const c=context();c.db.send=()=>{throw Error('storage must not be reached');};if(mode==='token')c.verify=async()=>{throw Error('expired');};else c.cognito.send=async()=>({UserAttributes:[{Name:'sub',Value:mode==='sub'?'other':'owner'},{Name:'phone_number_verified',Value:mode==='phone'?'false':'true'}]});assert.equal((await handle(c,event())).code,'UNAUTHORIZED');}

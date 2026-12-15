@@ -1,3 +1,4 @@
+const {createHash}=require('node:crypto');
 const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
 const {
   DynamoDBDocumentClient,
@@ -21,10 +22,16 @@ const APP_POOLS = { user: 'users', driver: 'drivers', merchant: 'merchants' };
 const DELETION_TABLE = production ? 'wizz-production-AccountDeletion' : 'staging-AccountDeletion';
 const productionToken = value => typeof value === 'string' && /^(?!.*\s).{1,2048}$/.test(value) &&
   Buffer.byteLength(value, 'utf8') <= 2048;
+const registrationIdValid = value => typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value);
 const productionBranch = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:#-]{0,149}$/.test(value);
 
+// The revocation fence lives in the existing registry and has no delivery indexes.
+const revocationKey=(app,subject,id)=>({token:'PUSH_REGISTRATION_REVOKED#'+
+  createHash('sha256').update(JSON.stringify([app,subject,id])).digest('hex')});
+
 function registryConfigured() {
-  return production ? TOKENS_TABLE === 'wizz-production-PushDeviceTokens' : Boolean(TOKENS_TABLE);
+  return production ? TOKENS_TABLE === 'wizz-production-PushDeviceTokens' :
+    process.env.STAGE === 'staging' && TOKENS_TABLE === 'WizzCentral_PushDeviceTokens_staging';
 }
 
 const INTERNAL_API_KEY = String(process.env.NOTIFICATIONS_INTERNAL_KEY || '').trim();
@@ -68,6 +75,8 @@ exports.register = async (event) => {
     const body = JSON.parse(event.body || '{}');
     const token = String(body.token || '').trim();
     const app = normalizeApp(body.app);
+    const registrationId = body.registrationId;
+    if (registrationId !== undefined && !registrationIdValid(registrationId)) return badRequest('Invalid registration ID');
     const platform = normalizePlatform(body.platform);
     const deviceId = body.deviceId ? String(body.deviceId).trim() : null;
     const businessId = body.businessId ? String(body.businessId).trim() : null;
@@ -76,7 +85,7 @@ exports.register = async (event) => {
         (businessId !== null && (app !== 'merchant' || !productionBranch(body.businessId))))) {
       return badRequest('Invalid device registration');
     }
-    if (!token) return badRequest('Missing token');
+    if (!token || /^(BRANCH_DEVICE#|PUSH_REGISTRATION_REVOKED#)/.test(token)) return badRequest('Invalid token');
     if (!app) return badRequest('Invalid app (driver|user|merchant)');
     if (!platform) return badRequest('Invalid platform (ios|android)');
 
@@ -119,6 +128,7 @@ exports.register = async (event) => {
           app,
           platform,
           deviceId,
+          ...(registrationId ? {registrationId} : {}),
           soundEnabled: body.soundEnabled !== false,
           soundReady: Array.isArray(body.soundReady)?body.soundReady.filter(v=>typeof v==='string'&&/^(custom_[a-f0-9]{64}|[a-z_]{1,40})$/.test(v)).slice(0,30):[],
           orderTrackingVersion: body.orderTrackingVersion===1?1:0,
@@ -134,6 +144,7 @@ exports.register = async (event) => {
           ttl: Math.floor(nowEpoch / 1000) + 60 * 60 * 24 * 180 // 180 days
         }
       };
+    let registeredBusiness = app==='merchant' ? businessId : null;
     if(allowInternal)await dynamodb.send(new PutCommand(item));
     else {
       if(!production && process.env.STAGE!=='staging')throw new Error('Staging push lifecycle configuration required');
@@ -141,27 +152,46 @@ exports.register = async (event) => {
       const checks=[{ConditionCheck:{TableName:DELETION_TABLE,Key:{pk:`ACCOUNT_LIFECYCLE#${type}#${subjectId}`,sk:'META'},ConditionExpression:'attribute_not_exists(pk)'}}];
       if(app==='merchant'&&businessId) {
         checks.push({ConditionCheck:{TableName:DELETION_TABLE,Key:{pk:`BUSINESS_LIFECYCLE#MERCHANT#${businessId}`,sk:'META'},ConditionExpression:'attribute_not_exists(pk)'}});
-        if(production) checks.push({ConditionCheck:{
-          TableName:'wizz-production-Merchants',Key:{businessId},
+        checks.push({ConditionCheck:{
+          TableName:production?'wizz-production-Merchants':'WhizzMerchants_Businesses',Key:{businessId},
           ConditionExpression:'ownerId = :subject AND cognitoUserId = :subject AND attribute_not_exists(deletionRequestId) AND attribute_not_exists(deletedAt) AND (attribute_not_exists(isDeleted) OR isDeleted = :false)',
           ExpressionAttributeValues:{':subject':subjectId,':false':false}
         }});
       }
-      await dynamodb.send(new TransactWriteCommand({TransactItems:[...checks,{Put:item}]}));
+      const revocation=registrationId ? [{ConditionCheck:{
+        TableName:TOKENS_TABLE,Key:revocationKey(app,subjectId,registrationId),
+        ConditionExpression:'attribute_not_exists(#token)',
+        ExpressionAttributeNames:{'#token':'token'},
+      }}] : [];
+      try {
+        await dynamodb.send(new TransactWriteCommand({TransactItems:[...checks,...revocation,{Put:item}]}));
+      } catch (error) {
+        const reasons=error.CancellationReasons;
+        if(production||!registeredBusiness||error.name!=='TransactionCanceledException'||
+           reasons?.[0]?.Code!=='None'||reasons?.[1]?.Code!=='None'||
+           reasons?.[2]?.Code!=='ConditionalCheckFailed')throw error;
+        // Existing staff clients may submit their selected branch. Their
+        // personal notifications stay subject-scoped when the owner fence fails.
+        const {businessId:unused,...personal}=item.Item;
+        await dynamodb.send(new TransactWriteCommand({TransactItems:[
+          checks[0],...revocation,{Put:{...item,Item:personal}},
+        ]}));
+        registeredBusiness=null;
+      }
     }
 
-    return ok({ success: true, subjectId, app, platform });
+    return ok({ success: true, subjectId, app, platform, ...(app==='merchant'?{businessId:registeredBusiness}:{}) });
   } catch (e) {
     const msg = e?.message || String(e);
     if (msg.includes('Missing Authorization') || msg.includes('Invalid token')) {
       return unauthorized('Invalid or missing token');
     }
-    if (production && e?.name === 'TransactionCanceledException' &&
+    if (e?.name === 'TransactionCanceledException' &&
         e.CancellationReasons?.some(reason => reason.Code === 'ConditionalCheckFailed')) {
       return forbidden('Device or branch registration not permitted');
     }
-    console.error('push-tokens.register error', production ? { name: e?.name } : e);
-    return serverError('Failed to register token', production ? {} : { details: msg });
+    console.error('push-tokens.register error', { name: e?.name });
+    return serverError('Failed to register token');
   }
 };
 
@@ -176,13 +206,22 @@ exports.unregister = async (event) => {
     const body = JSON.parse(event.body || '{}');
     const token = String(body.token || '').trim();
     const app = normalizeApp(body.app);
+    const registrationId = body.registrationId;
+    if (registrationId !== undefined && !registrationIdValid(registrationId)) return badRequest('Invalid registration ID');
 
-    if (!token || (production && !productionToken(body.token))) return badRequest('Invalid token');
+    if (!token || /^(BRANCH_DEVICE#|PUSH_REGISTRATION_REVOKED#)/.test(token) || (production && !productionToken(body.token))) return badRequest('Invalid token');
     if (!app) return badRequest('Invalid app (driver|user|merchant)');
 
     const { payload, pool } = await verifyJwtMulti(event, userTypeHintFromApp(app));
     if (production && pool !== APP_POOLS[app]) return forbidden('Token does not belong to this app');
     const subjectId = payload.sub;
+
+    if(registrationId){
+      await dynamodb.send(new TransactWriteCommand({TransactItems:[{Put:{
+        TableName:TOKENS_TABLE,
+        Item:{...revocationKey(app,subjectId,registrationId),ttl:Math.floor(Date.now()/1000)+86400},
+      }}]}));
+    }
 
     const existing = await dynamodb.send(
       new GetCommand({
@@ -200,9 +239,11 @@ exports.unregister = async (event) => {
       new DeleteCommand({
         TableName: TOKENS_TABLE,
         Key: { token },
-        ConditionExpression: 'attribute_not_exists(#token) OR (#subject = :subject AND #app = :app)',
+        ConditionExpression: 'attribute_not_exists(#token) OR (#subject = :subject AND #app = :app' +
+          (registrationId ? ' AND registrationId = :registrationId' : '') + ')',
         ExpressionAttributeNames: {'#token': 'token', '#subject': 'subjectId', '#app': 'app'},
-        ExpressionAttributeValues: {':subject': subjectId, ':app': app}
+        ExpressionAttributeValues: {':subject': subjectId, ':app': app,
+          ...(registrationId ? {':registrationId': registrationId} : {})}
       })
     );
 

@@ -32,6 +32,10 @@ if SERVICE_USER_POOL_ID:
 
 # RBAC rules: endpoint → allowed user types
 RBAC_RULES = {
+    'GET /wallet/merchant-staff/balance': ['merchant'],
+    'GET /wallet/merchant-staff/transactions': ['merchant'],
+    'GET /wallet/merchant-staff/statement': ['merchant'],
+    'GET /wallet/merchant-staff/sales-report': ['merchant'],
     'GET /wallet/transfers/notifications': ['customer'],
     'POST /wallet/transfers/notifications': ['customer'],
     'POST /wallet/transfers/otp/send': ['driver','customer','merchant'],
@@ -277,8 +281,11 @@ def lambda_handler(event, context):
         print(f"Checking endpoint: {endpoint}")
 
         customer_wallet_read = normalized_path in ('/wallet/customer/me', '/wallet/customer/me/transactions')
+        personal_staff_wallet = normalized_path.startswith('/wallet/merchant-staff/')
+        if personal_staff_wallet and os.environ.get('PLATFORM_ENVIRONMENT', os.environ.get('ENVIRONMENT')) != 'staging':
+            raise Exception('Forbidden')
         # Wallet operations require access tokens from the designated app client.
-        if customer_wallet_read or '/transfer' in normalized_path or normalized_path.startswith('/wallet/funding/zaincash/'):
+        if personal_staff_wallet or customer_wallet_read or '/transfer' in normalized_path or normalized_path.startswith('/wallet/funding/zaincash/'):
             expected_client = os.environ.get({'driver':'DRIVER_CLIENT_ID','admin':'ADMIN_CLIENT_ID','customer':'CUSTOMER_CLIENT_ID','merchant':'MERCHANT_CLIENT_ID'}.get(user_type,''))
             if not expected_client or payload.get('token_use') != 'access' or payload.get('client_id') != expected_client:
                 raise Exception('Forbidden')
@@ -295,7 +302,7 @@ def lambda_handler(event, context):
             raise Exception('Forbidden')
 
         mobile_attributes = {}
-        if (customer_wallet_read or '/transfers/' in normalized_path or normalized_path.startswith('/wallet/funding/zaincash/')) and user_type in ('driver', 'customer', 'merchant'):
+        if (personal_staff_wallet or customer_wallet_read or '/transfers/' in normalized_path or normalized_path.startswith('/wallet/funding/zaincash/')) and user_type in ('driver', 'customer', 'merchant'):
             mobile_attributes = verify_live_mobile(token, payload) or {}
 
         financial_endpoint = (normalized_path.startswith('/wallet/funding/admin/') or normalized_path == '/wallet/topup/requests' or normalized_path in ('/wallet/topup/{id}/approve', '/wallet/topup/{id}/reject'))
@@ -309,6 +316,7 @@ def lambda_handler(event, context):
         # Build context based on user type
         context = {
             'userType': user_type,
+            'personalStaffWallet': 'true' if personal_staff_wallet else 'false',
             'userId': payload.get('sub'),
             'authTime': str(payload.get('auth_time', 0)),
             'username': payload.get('username', ''),

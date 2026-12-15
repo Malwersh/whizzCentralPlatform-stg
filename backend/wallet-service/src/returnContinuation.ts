@@ -1,6 +1,6 @@
 import {financialOrderTables} from './walletBindings';
 import {DynamoDBDocumentClient,TransactWriteCommand} from '@aws-sdk/lib-dynamodb';
-import {createCodFlowContext,ReturnActor} from './codFlowContext';
+import {createCodFlowContext,ReturnActor,AuthorizeMerchantOperator} from './codFlowContext';
 import {createExceptionStaffAuthority} from './exceptionStaffAuthority';
 import {strongGet,exactCheck,equal} from './driverFinancialTransaction';
 import {quoteHash,quoteEntityIdValid} from './deliveryQuoteRecord';
@@ -24,7 +24,7 @@ export function returnExecutionBalance(row:Row){
  const lines=receipt.lines.map((line:Row)=>{const e=execution?.lines?.[line.lineId],quantity=line.unresolvedQty,driverRemaining=quantity-(e?.terminal||e?.companyReceipt?quantity:0),companyRemaining=e?.companyReceipt&&!e?.terminal?quantity:0;return {lineId:line.lineId,name:line.name,expectedQty:line.expectedQty,documentedInitialReceivedQty:line.receivedQty,quantity,driverRemaining,companyRemaining,outcome:e?.terminal?.outcome??(e?.companyReceipt?'HELD_BY_COMPANY':'UNRESOLVED')};});
  return {lines,driverRemainingTotal:lines.reduce((n:number,l:Row)=>n+l.driverRemaining,0),companyRemainingTotal:lines.reduce((n:number,l:Row)=>n+l.companyRemaining,0)};
 }
-export function createReturnContinuation(options:{db:Pick<DynamoDBDocumentClient,'send'>;authenticate:()=>Promise<ReturnActor>;authority?:ReturnType<typeof createExceptionStaffAuthority>;now?:()=>number;enableFullCash?:boolean;enableDeliveryFunding?:boolean}){
+export function createReturnContinuation(options:{db:Pick<DynamoDBDocumentClient,'send'>;authenticate:()=>Promise<ReturnActor>;authorizeMerchantOperator?:AuthorizeMerchantOperator;authority?:ReturnType<typeof createExceptionStaffAuthority>;now?:()=>number;enableFullCash?:boolean;enableDeliveryFunding?:boolean}){
  const T=financialOrderTables();
  const {db,authenticate,authority}=options,now=options.now??Date.now;
  async function current(v:Row,kind:ReturnActor['kind']){
@@ -34,7 +34,7 @@ export function createReturnContinuation(options:{db:Pick<DynamoDBDocumentClient
  }
  async function evidence(v:Row,row:Row){
   if(!Array.isArray(v.evidenceIds)||!v.evidenceIds.length||v.evidenceIds.length>20||new Set(v.evidenceIds).size!==v.evidenceIds.length)return fail('EXCEPTION_EVIDENCE_REQUIRED');
-  const guards:Row[]=[],sources=new Set<string>();for(const id of v.evidenceIds){if(!quoteEntityIdValid(id))return fail('EXCEPTION_EVIDENCE_REQUIRED');const key={orderId:v.orderId,sk:'CASE_EVIDENCE#'+id},e=await strongGet(db,T.holds,key);if(!e||e.kind!=='ORDER_EXCEPTION_EVIDENCE'||e.caseId!==row.exceptionResolution.caseId)return fail('EXCEPTION_EVIDENCE_REQUIRED');guards.push(exactCheck(T.holds,key,e));const source=e.actorKind==='STAFF'?(e.type==='SUPPORT_RECORD'?e.proof?.reportedByParty:null):e.actorKind==='MERCHANT_OWNER'?'MERCHANT':e.actorKind;if(source)sources.add(source);}
+  const guards:Row[]=[],sources=new Set<string>();for(const id of v.evidenceIds){if(!quoteEntityIdValid(id))return fail('EXCEPTION_EVIDENCE_REQUIRED');const key={orderId:v.orderId,sk:'CASE_EVIDENCE#'+id},e=await strongGet(db,T.holds,key);if(!e||e.kind!=='ORDER_EXCEPTION_EVIDENCE'||e.caseId!==row.exceptionResolution.caseId)return fail('EXCEPTION_EVIDENCE_REQUIRED');guards.push(exactCheck(T.holds,key,e));const source=e.actorKind==='STAFF'?(e.type==='SUPPORT_RECORD'?e.proof?.reportedByParty:null):['MERCHANT_OWNER','MERCHANT_OPERATOR'].includes(e.actorKind)?'MERCHANT':e.actorKind;if(source)sources.add(source);}
   return {guards,sources};
  }
  async function read(v:Row,kind:ReturnActor['kind']){
@@ -51,7 +51,7 @@ export function createReturnContinuation(options:{db:Pick<DynamoDBDocumentClient
   const ek={orderId:v.orderId,sk:'CASE_CONTINUATION#'+v.idempotencyKey},digest=quoteHash({...v,actorId:c.actor.subjectId,actorKind:kind}),prior=await strongGet(db,T.holds,ek);if(prior){if(prior.requestDigest!==digest)return fail();return {...prior.receipt,replayed:true};}
   if(row.version!==v.expectedVersion)return fail();
   const at=c.timestamp,next:Row={...row,version:row.version+1,updatedAt:at},guards:Row[]=[...c.guards],operations:Row[]=[];
-  const event:Row={...ek,kind:'ORDER_EXCEPTION_CASE_EVENT',caseId:v.caseId,actorKind:kind,actorId:c.actor.subjectId,action:v.action,reason:v.reason.trim(),createdAt:at,requestDigest:digest,financialPosting:false};let balance:Row|null=null;
+  const event:Row={...ek,kind:'ORDER_EXCEPTION_CASE_EVENT',caseId:v.caseId,actorKind:c.actor.kind,actorId:c.actor.subjectId,action:v.action,reason:v.reason.trim(),createdAt:at,requestDigest:digest,financialPosting:false};let balance:Row|null=null;
   if(v.action==='OPEN_CASE_APPEAL'){
    if(!['RESPONSIBILITY','CUSTODY','FINANCIAL','SAFETY','CASH'].includes(v.topic)||typeof v.reference!=='string'||v.reference.trim().length<3||v.reference.length>500)return fail('INVALID_RETURN_CONTINUATION');
    const appeals=row.caseAppeals??[];if(appeals.length>=20||appeals.some((a:Row)=>a.actorId===c.actor.subjectId&&a.actorKind===kind&&a.status==='OPEN'))return fail('CASE_APPEAL_ALREADY_OPEN');

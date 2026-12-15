@@ -18,15 +18,27 @@ async function allowed(db,row,now=Math.floor(Date.now()/1000),tables={}){
  for(const pk of ['BUSINESS_LIFECYCLE#MERCHANT#'+d.businessId,'ACCOUNT_LIFECYCLE#MERCHANT#'+d.ownerId])if(await get(deletion,{pk,sk:'META'}))return false;
  return true;
 }
-function deviceMessage(message,tokens){return {...message,tokens,notification:{title:message.notification.title,body:'افتح جهاز الفرع لمتابعة الطلب.'},data:Object.fromEntries(['type','action','businessId','businessName','orderId','orderNumber','updatedAt','eventId','status','cancellationState','cancellationVersion','cancellationRequestId','caseId'].filter(k=>message.data[k]!==undefined).map(k=>[k,message.data[k]]))};}
+function deviceMessage(message,tokens){
+ const fields=['type','action','businessId','businessName','orderId','orderNumber','updatedAt','eventId','status','cancellationState','cancellationVersion','cancellationRequestId','caseId'];
+ const data=Object.fromEntries(fields.filter(k=>message.data[k]!==undefined).map(k=>[k,message.data[k]]));
+ return {...message,tokens,notification:{title:data.action==='new_order'?'طلب جديد':'تحديث طلب',body:'افتح جهاز الفرع لمتابعة الطلب.'},data:{...data,audience:'branch_device'}};
+}
 
 async function merchantOrderTargets(db,table,businessId){
  const {Item:branch}=await db.send(new GetCommand({
   TableName:'WhizzMerchants_Businesses',Key:{businessId},ConsistentRead:true,
-  ProjectionExpression:'ownerId, cognitoUserId, deletionRequestId',
+  ProjectionExpression:'ownerId, cognitoUserId, deletionRequestId, deletedAt, isDeleted, #status',
+  ExpressionAttributeNames:{'#status':'status'},
  }));
- if(!branch?.ownerId||branch.ownerId!==branch.cognitoUserId||branch.deletionRequestId)return {items:[],ownerId:null};
+ if(!branch?.ownerId||branch.ownerId!==branch.cognitoUserId||branch.deletionRequestId||branch.deletedAt||branch.isDeleted||branch.status!=='approved')return {items:[],ownerId:null};
  const ownerId=branch.ownerId;
+ for(const pk of ['BUSINESS_LIFECYCLE#MERCHANT#'+businessId,'ACCOUNT_LIFECYCLE#MERCHANT#'+ownerId]){
+  const {Item}=await db.send(new GetCommand({
+   TableName:'staging-AccountDeletion',Key:{pk,sk:'META'},ConsistentRead:true,
+   ProjectionExpression:'pk',
+  }));
+  if(Item)return {items:[],ownerId:null};
+ }
  async function registrations(field,value){
   const items=[];
   let cursor;
@@ -52,7 +64,7 @@ async function merchantOrderTargets(db,table,businessId){
   const {Item:current}=await db.send(new GetCommand({
    TableName:table,Key:{token:candidate.token},ConsistentRead:true,
   }));
-  if(current?.app!=='merchant'||current.disabled||current.isDeleted)continue;
+  if(current?.app!=='merchant'||current.disabled||current.isDeleted||current.env!=='staging')continue;
   if(current.branchDeviceId){
    if(current.businessId===businessId)items.push(current);
   }else if(current.subjectId===ownerId){

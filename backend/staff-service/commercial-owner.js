@@ -20,7 +20,10 @@ async function handle(ctx,event){
   const legacyAgreementRead=ctx.financialLockEnabled===true&&Object.keys(input||{}).join(',')==='businessId';
   const agreementRead=event.httpMethod==='GET'&&(input?.view==='agreement'||legacyAgreementRead);
   const agreementConsent=event.httpMethod==='POST'&&input?.action==='ACCEPT_AGREEMENT';
-  if(event.action==='settlement_schedule_owner')result=await require('./settlement-schedules').owner(ctx,claims.sub,event.httpMethod,input,owner);
+  if(event.action==='settlement_schedule_owner'&&input?.administration==='true'){
+   const {administration,...body}=input;
+   result=await require('./settlement-schedules').personalStaffRead(ctx,owner,event.httpMethod,body);
+  }else if(event.action==='settlement_schedule_owner')result=await require('./settlement-schedules').owner(ctx,claims.sub,event.httpMethod,input,owner);
   else if(agreementRead||agreementConsent){
    const {financialAccess,...body}=input;
    if(agreementRead&&body.view==='agreement')delete body.view;

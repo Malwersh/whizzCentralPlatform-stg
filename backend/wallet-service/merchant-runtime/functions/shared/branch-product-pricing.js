@@ -81,6 +81,75 @@ function multiplyMoney(value, numerator, denominator, rounding) {
 
 // backend/wallet-service/src/deliveryQuoteRecord.ts
 var import_node_crypto = require("node:crypto");
+
+// backend/wallet-service/src/walletBindings.ts
+function isFinancialOrderProduction(env) {
+  const stages = [env.ENVIRONMENT, env.PLATFORM_ENVIRONMENT, env.STAGE].filter(Boolean);
+  const production = stages.some((stage) => stage === "production" || stage === "prod");
+  if (production && stages.some((stage) => stage !== "production" && stage !== "prod")) {
+    throw new Error("WALLET_BINDING_NOT_CONFIGURED: ENVIRONMENT_CONFLICT");
+  }
+  return production;
+}
+
+// backend/wallet-service/src/checkoutTables.ts
+var productionTables = {
+  quotes: "wizz-production-DeliveryQuotes",
+  customers: "wizz-production-Customers",
+  orders: "wizz-production-Orders",
+  branches: "wizz-production-Merchants",
+  addresses: "wizz-production-Addresses",
+  policy: "wizz-production-PlatformStaff",
+  platform: "wizz-production-MerchantPlatform",
+  deletion: "wizz-production-AccountDeletion",
+  regions: "wizz-production-Regions",
+  derived: "wizz-production-RegionsDerived",
+  neighbors: "wizz-production-RegionNeighbors",
+  index: "wizz-production-RegionIndex",
+  lifecycle: "wizz-production-WalletLifecycle",
+  holds: "wizz-production-Holds",
+  ledger: "wizz-production-LedgerEntries",
+  wallets: "wizz-production-Wallets",
+  audit: "wizz-production-AuditLog",
+  journey: "wizz-production-OfferJourney",
+  products: "wizz-production-Products",
+  categories: "wizz-production-MenuCategories",
+  merchantDiscounts: "wizz-production-MerchantDiscounts",
+  platformDiscounts: "wizz-production-PlatformDiscounts",
+  dispatchJobs: "wizz-production-DispatchJobs"
+};
+var stagingTables = {
+  quotes: "staging-DeliveryQuotes",
+  customers: "WizzUser_users_staging",
+  orders: "WizzOrders",
+  branches: "WhizzMerchants_Businesses",
+  addresses: "WizzUser_addresses_staging",
+  policy: "staging-PlatformStaff",
+  platform: "staging-MerchantPlatform",
+  deletion: "staging-AccountDeletion",
+  regions: "WizzCentral_Regions",
+  derived: "WizzCentral_RegionsDerived_staging",
+  neighbors: "WizzCentral_RegionNeighbors_staging",
+  index: "WizzCentral_RegionIndex_staging",
+  lifecycle: "staging-WalletLifecycle",
+  holds: "staging-Holds",
+  ledger: "staging-LedgerEntries",
+  wallets: "staging-Wallets",
+  audit: "staging-AuditLog",
+  journey: "staging-WizzOfferJourney",
+  products: "WhizzMerchants_Products",
+  categories: "WhizzMerchants_Categories",
+  merchantDiscounts: "WhizzMerchants_Discounts",
+  platformDiscounts: "WizzCentral_Platform_Discounts",
+  dispatchJobs: "WizzDispatchJobs_staging"
+};
+function checkoutTables(env = process.env) {
+  const production = isFinancialOrderProduction(env);
+  if (production && env.AWS_REGION !== "us-east-1") throw Error("CHECKOUT_BINDINGS_NOT_CONFIGURED");
+  return { ...production ? productionTables : stagingTables };
+}
+
+// backend/wallet-service/src/deliveryQuoteRecord.ts
 var quoteEntityIdValid = (v) => typeof v === "string" && /^[A-Za-z0-9_.:-]{1,150}$/.test(v);
 function quoteCanonical(v) {
   return Array.isArray(v) ? "[" + v.map(quoteCanonical).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + quoteCanonical(v[k])).join(",") + "}" : JSON.stringify(v);
@@ -88,13 +157,15 @@ function quoteCanonical(v) {
 var quoteHash = (v) => (0, import_node_crypto.createHash)("sha256").update(quoteCanonical(v)).digest("hex");
 
 // backend/wallet-service/src/branchProductOptions.ts
+var MAX_BRANCH_OPTION_UNITS = 40;
 var invalid = () => {
   throw Object.assign(Error("INVALID_BRANCH_PRODUCT_OPTIONS"), { statusCode: 400 });
 };
-function exact(v, fields) {
-  if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).some((k) => !fields.includes(k)) || fields.some((k) => !Object.prototype.hasOwnProperty.call(v, k))) invalid();
+function exact(v, fields, optional = []) {
+  if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).some((k) => !fields.includes(k) && !optional.includes(k)) || fields.some((k) => !Object.prototype.hasOwnProperty.call(v, k))) invalid();
 }
 var id = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(v);
+var validPrice = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1e9 && /^\d+(?:\.\d{1,3})?$/.test(String(v));
 var label = (v) => typeof v === "string" && v.trim().length > 0 && v.length <= 150;
 function readBranchProductOptions(value) {
   if (!Array.isArray(value) || value.length > 20) invalid();
@@ -105,8 +176,10 @@ function readBranchProductOptions(value) {
     groups.add(group.id);
     const choices = /* @__PURE__ */ new Set();
     for (const option of group.options) {
-      exact(option, ["id", "name", "extraPrice", "isAvailable"]);
-      if (!id(option.id) || choices.has(option.id) || !label(option.name) || typeof option.isAvailable !== "boolean" || typeof option.extraPrice !== "number" || !Number.isFinite(option.extraPrice) || option.extraPrice < 0 || option.extraPrice > 1e9 || !/^\d+(?:\.\d{1,3})?$/.test(String(option.extraPrice))) invalid();
+      exact(option, ["id", "name", "extraPrice", "isAvailable"], ["includedQuantity", "maxQuantity", "extraUnitPrice"]);
+      const { includedQuantity, maxQuantity, extraUnitPrice } = option;
+      if ((includedQuantity !== void 0 || maxQuantity !== void 0 || extraUnitPrice !== void 0) && (!Number.isSafeInteger(includedQuantity) || Object.prototype.hasOwnProperty.call(option, "maxQuantity") && (!Number.isSafeInteger(maxQuantity) || maxQuantity < 2 || maxQuantity > MAX_BRANCH_OPTION_UNITS) || includedQuantity < 0 || includedQuantity > (maxQuantity ?? MAX_BRANCH_OPTION_UNITS) || !validPrice(extraUnitPrice) || option.extraPrice !== (includedQuantity > 0 ? 0 : extraUnitPrice))) invalid();
+      if (!id(option.id) || choices.has(option.id) || !label(option.name) || typeof option.isAvailable !== "boolean" || !validPrice(option.extraPrice)) invalid();
       choices.add(option.id);
     }
   }
@@ -117,16 +190,13 @@ function readBranchOptionSelection(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length > 20) invalid();
   const detached = {};
   for (const [group, choices] of Object.entries(value)) {
-    if (!id(group) || !Array.isArray(choices) || choices.length > 40 || choices.some((v) => !id(v)) || new Set(choices).size !== choices.length) invalid();
+    if (!id(group) || !Array.isArray(choices) || choices.length > MAX_BRANCH_OPTION_UNITS || choices.some((v) => !id(v))) invalid();
     Object.defineProperty(detached, group, { value: [...choices].sort(), enumerable: true });
   }
   return detached;
 }
 
 // backend/wallet-service/src/orderGoodsPricing.ts
-var TABLE = process.env.INVENTORY_PRODUCTS_TABLE || "WhizzMerchants_Products";
-var PLATFORM = process.env.INVENTORY_PLATFORM_TABLE || "staging-MerchantPlatform";
-var CATEGORY_TABLE = process.env.INVENTORY_CATEGORIES_TABLE || "WhizzMerchants_Categories";
 var knownFields = [
   "productId",
   "businessId",
@@ -150,7 +220,8 @@ var knownFields = [
   "preparationTime",
   "rating",
   "reviewCount",
-  "publishedCategory"
+  "publishedCategory",
+  "cuisineIds"
 ];
 var unsupported = [
   "inventory",
@@ -185,6 +256,11 @@ function exact2(value, keys) {
   return value;
 }
 function createStagingOrderGoodsPricing(options) {
+  const stores = checkoutTables();
+  const production = isFinancialOrderProduction(process.env);
+  const TABLE = production ? stores.products : process.env.INVENTORY_PRODUCTS_TABLE || stores.products;
+  const PLATFORM = production ? stores.platform : process.env.INVENTORY_PLATFORM_TABLE || stores.platform;
+  const CATEGORY_TABLE = production ? stores.categories : process.env.INVENTORY_CATEGORIES_TABLE || stores.categories;
   return Object.freeze({ async price(value) {
     const input = exact2(value, ["branchId", "items"]);
     if (!quoteEntityIdValid(input.branchId) || !Array.isArray(input.items) || input.items.length < 1 || input.items.length > 40) return fail("INVALID_GOODS_SELECTION");
@@ -244,6 +320,8 @@ function createStagingOrderGoodsPricing(options) {
       if (liveStock !== void 0 && (!Number.isSafeInteger(liveStock) || liveStock < 0 || liveStock > 1e6)) return fail("GOODS_PRICING_UNSUPPORTED");
       if (liveStock !== void 0 && liveStock < quantities.get(item.productId)) return fail("GOODS_UNAVAILABLE");
       let unitPrice, lineTotal;
+      const optionSummary = [];
+      const optionPrices = [];
       try {
         if (typeof product.price !== "number" || !Number.isFinite(product.price) || product.price <= 0 || product.price > 1e9) return fail("GOODS_PRICING_UNSUPPORTED");
         unitPrice = parseIqd(String(product.price));
@@ -252,12 +330,25 @@ function createStagingOrderGoodsPricing(options) {
         const selected = item.selectedOptions ?? {};
         if (Object.keys(selected).some((id2) => !groups.some((g) => g.id === id2))) return fail("INVALID_GOODS_SELECTION");
         for (const group of groups) {
-          const ids = selected[group.id] ?? [];
-          if (group.required && ids.length === 0 || ids.length > group.maxSelections) return fail("INVALID_GOODS_SELECTION");
-          for (const id2 of ids) {
+          const ids = Object.prototype.hasOwnProperty.call(selected, group.id) ? selected[group.id] : [];
+          const distinct = new Set(ids);
+          if (group.required && distinct.size === 0 || distinct.size > group.maxSelections) {
+            return fail("INVALID_GOODS_SELECTION");
+          }
+          const counts = /* @__PURE__ */ new Map();
+          for (const id2 of ids) counts.set(id2, (counts.get(id2) ?? 0) + 1);
+          for (const [id2, quantity] of counts) {
             const option = group.options.find((o) => o.id === id2);
             if (!option || option.isAvailable !== true) return fail("GOODS_UNAVAILABLE");
-            unitPrice = addMoney(unitPrice, parseIqd(String(option.extraPrice)));
+            const allowsQuantity = option.extraUnitPrice !== void 0;
+            const maxQuantity = option.maxQuantity ?? (allowsQuantity ? MAX_BRANCH_OPTION_UNITS : 1);
+            if (quantity > maxQuantity) return fail("INVALID_GOODS_SELECTION");
+            const paid = Math.max(0, quantity - (option.includedQuantity ?? 0));
+            const charge = multiplyMoney(parseIqd(String(option.extraUnitPrice ?? option.extraPrice)), paid, 1, "EXACT");
+            unitPrice = addMoney(unitPrice, charge);
+            const label2 = `${group.title}: ${option.name}${allowsQuantity ? ` \xD7 ${quantity}` : ""}`;
+            optionSummary.push(label2);
+            optionPrices.push({ label: label2, unitChargeMinor: charge.minorAmount });
           }
         }
         lineTotal = multiplyMoney(unitPrice, item.quantity, 1, "EXACT");
@@ -290,7 +381,7 @@ function createStagingOrderGoodsPricing(options) {
         if (publishedVersion) conditions.push({ ConditionCheck: { TableName: TABLE, Key: { productId: item.productId }, ConditionExpression: "businessId=:b AND isAvailable=:yes AND attribute_not_exists(deletedAt) AND (attribute_not_exists(isDeleted) OR isDeleted=:no)", ExpressionAttributeValues: { ":b": branchId, ":yes": true, ":no": false } } });
         pinnedProducts.add(item.productId);
       }
-      lines.push({ ...item, ...item.selectedOptions ? { lineId: "CONFIG#" + quoteHash({ productId: item.productId, selectedOptions: item.selectedOptions }) } : {}, unitPrice, lineTotal });
+      lines.push({ ...item, ...item.selectedOptions ? { lineId: "CONFIG#" + quoteHash({ productId: item.productId, selectedOptions: item.selectedOptions }) } : {}, ...optionSummary.length ? { optionSummary, optionPrices } : {}, unitPrice, lineTotal });
       if (!categories.has(product.categoryId)) {
         const categoryFields = ["categoryId", "businessId", "isActive", "is_active"];
         const categoryNames = Object.fromEntries(categoryFields.map((f, i) => ["#c" + i, f]));

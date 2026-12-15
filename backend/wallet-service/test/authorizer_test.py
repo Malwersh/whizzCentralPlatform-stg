@@ -81,6 +81,25 @@ class MobileTransferAuthorization(unittest.TestCase):
                 self.assertEqual(result['policyDocument']['Statement'][0]['Effect'],'Allow')
                 self.assertEqual(result['context']['phoneVerified'],'true')
 
+    def test_personal_staff_wallet_requires_staging_merchant_access_token_and_get(self):
+        from unittest.mock import patch
+        path = '/wallet/merchant-staff/balance'
+        with patch.dict(os.environ, {'PLATFORM_ENVIRONMENT': 'staging'}):
+            result = self.invoke('merchant', 'merchant-client', path)
+            self.assertEqual(result['policyDocument']['Statement'][0]['Effect'], 'Allow')
+            self.assertEqual(result['context']['personalStaffWallet'], 'true')
+            for kind, client, method, token_use in [
+                ('merchant', 'merchant-client', 'GET', 'id'),
+                ('merchant', 'wrong-client', 'GET', 'access'),
+                ('merchant', 'merchant-client', 'POST', 'access'),
+                ('customer', 'customer-client', 'GET', 'access'),
+            ]:
+                denial = self.invoke(kind, client, path, method=method, token_use=token_use)
+                self.assertEqual(denial['policyDocument']['Statement'][0]['Effect'], 'Deny')
+        with patch.dict(os.environ, {'PLATFORM_ENVIRONMENT': 'production'}):
+            denial = self.invoke('merchant', 'merchant-client', path)
+            self.assertEqual(denial['policyDocument']['Statement'][0]['Effect'], 'Deny')
+
     def test_proxy_any_authorizes_only_explicit_mobile_paths_and_roles(self):
         self.assertEqual(self.invoke('customer','customer-client','/wallet/transfers/context','ANY')['policyDocument']['Statement'][0]['Effect'],'Allow')
         self.assertEqual(self.invoke('merchant','merchant-client','/wallet/transfers/accounts','ANY')['policyDocument']['Statement'][0]['Effect'],'Allow')

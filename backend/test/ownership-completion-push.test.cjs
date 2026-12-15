@@ -18,10 +18,11 @@ function fixture(completed=true){
   }
   if(input.TableName==='staging-AccountDeletion')return {};
   if(input.IndexName)return {Items:[
-   {token:'device-'+input.ExpressionAttributeValues[':sub']},{token:'wrong-account'},{token:'shared-device'},
+   {token:'device-'+input.ExpressionAttributeValues[':sub']},{token:'wrong-account'},{token:'shared-device'},{token:'legacy-'+input.ExpressionAttributeValues[':sub']},
   ]};
   const token=input.Key.token;
-  return {Item:{app:'merchant',subjectId:token.replace('device-',''),branchDeviceId:token==='shared-device'?'shared':undefined}};
+  if(token.startsWith('legacy-'))return {Item:{app:'merchant',subjectId:token.slice(7)}};
+  return {Item:{app:'merchant',env:'staging',subjectId:token.replace('device-',''),branchDeviceId:token==='shared-device'?'shared':undefined}};
  }};
  const getMessaging=async()=>({sendEachForMulticast:async message=>{
   messages.push(message);
@@ -61,7 +62,7 @@ test('an acceptance notice reads the current request and targets its owner only'
    assert.equal(input.ExpressionAttributeValues[':sub'],'owner');
    return {Items:[{token:'owner-device'},{token:'recipient-device'}]};
   }
-  return {Item:{app:'merchant',subjectId:input.Key.token.split('-')[0]}};
+  return {Item:{app:'merchant',env:'staging',subjectId:input.Key.token.split('-')[0]}};
  }};
  const deps={db,tokensTable:'tokens',clock:()=>1000,getMessaging:async()=>({
   async sendEachForMulticast(message){messages.push(message);return {successCount:1,responses:[{success:true}]};},

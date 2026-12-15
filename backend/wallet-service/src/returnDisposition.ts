@@ -1,6 +1,6 @@
 import {financialOrderTables} from './walletBindings';
 import {DynamoDBDocumentClient,TransactWriteCommand} from '@aws-sdk/lib-dynamodb';
-import {createCodFlowContext,ReturnActor} from './codFlowContext';
+import {createCodFlowContext,ReturnActor,AuthorizeMerchantOperator} from './codFlowContext';
 import {strongGet,exactCheck,equal} from './driverFinancialTransaction';
 import {setFinancialFields as set} from './financialRelease';
 import {quoteHash,quoteEntityIdValid} from './deliveryQuoteRecord';
@@ -9,7 +9,7 @@ import {exceptionCaseIndexOperation} from './orderExceptionCaseIndex';
 type Row=Record<string,any>;
 const fail=(code='RETURN_DISPOSITION_CONFLICT'):never=>{throw Object.assign(Error(code),{code});};
 /** Permission to return is an independent, recorded decision. No financial write or liability inference. */
-export function createReturnDisposition(options:{db:Pick<DynamoDBDocumentClient,'send'>;authenticate:()=>Promise<ReturnActor>;now?:()=>number;enableFullCash?:boolean;enableDeliveryFunding?:boolean;authorizeStaff?:(actor:ReturnActor,order:Row,branch:Row)=>Promise<Row[]>}){
+export function createReturnDisposition(options:{db:Pick<DynamoDBDocumentClient,'send'>;authenticate:()=>Promise<ReturnActor>;now?:()=>number;enableFullCash?:boolean;enableDeliveryFunding?:boolean;authorizeMerchantOperator?:AuthorizeMerchantOperator;authorizeStaff?:(actor:ReturnActor,order:Row,branch:Row)=>Promise<Row[]>}){
  const T=financialOrderTables();
  const {db,authenticate}=options,now=options.now??Date.now,context=createCodFlowContext({...options,now});
  async function load(v:Row,kind:ReturnActor['kind']){
@@ -22,7 +22,7 @@ export function createReturnDisposition(options:{db:Pick<DynamoDBDocumentClient,
  return {
   async recordReadiness(v:Row){
    if(!v||Object.keys(v).sort().join(',')!=='attempt,branchCanReceive,branchId,expectedVersion,note,offerId,orderId,returnId'||v.branchCanReceive!==true||typeof v.note!=='string'||v.note.trim().length<5||v.note.length>1000)return fail('INVALID_RETURN_DISPOSITION');
-   const c=await load(v,'MERCHANT_OWNER'),r=c.record!,proof={ownerId:c.actor.subjectId,branchId:c.offer.branchId,branchCanReceive:true,note:v.note.trim()};
+   const c=await load(v,'MERCHANT_OWNER'),r=c.record!,proof={ownerId:c.branch.ownerId,branchId:c.offer.branchId,branchCanReceive:true,note:v.note.trim()};
    if(r.branchReadiness&&equal(proof,Object.fromEntries(Object.entries(r.branchReadiness).filter(([k])=>!['recordedAt','evidenceId'].includes(k)))))return {success:true,orderId:v.orderId,status:r.status,version:r.version,replayed:true};
    pending(c,v);const caseId=r.exceptionResolution.caseId,evidenceId='EV:'+quoteHash([caseId,c.actor.subjectId,v.expectedVersion,proof]).slice(0,48),next:Row={...r,version:r.version+1,updatedAt:c.timestamp,branchReadiness:{...proof,recordedAt:c.timestamp,evidenceId},evidenceIds:[...(r.evidenceIds??[]),evidenceId]};
    if(next.evidenceIds.length>100)return fail('EXCEPTION_CASE_EVIDENCE_LIMIT');const {Key:_key,...fence}=exactCheck(T.holds,c.returnKey,r).ConditionCheck;

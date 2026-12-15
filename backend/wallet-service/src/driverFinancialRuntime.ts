@@ -1,3 +1,5 @@
+import {MerchantOperator} from './codFlowContext';
+import {equal} from './driverFinancialTransaction';
 import {customerOrderComplaintHandler} from './customerOrderComplaintRuntime341';
 import {handler as driverCashPayoutHandler} from './driverCashPayoutRuntime';
 import {handler as driverQualityHandler} from './driverQualityDriverRuntime';
@@ -70,7 +72,7 @@ function configuration(allowProductionOrderAction = false) {
 }
 function clients() {
  const db=DynamoDBDocumentClient.from(new DynamoDBClient({region:'us-east-1'}),{marshallOptions:{removeUndefinedValues:true}});
- const rollout=createFinanceRollout({db});return {db:rollout.db,rollout,cognito:new CognitoIdentityProviderClient({region:'us-east-1'})};
+ const rollout=createFinanceRollout({db});return {db:rollout.db,raw:db,rollout,cognito:new CognitoIdentityProviderClient({region:'us-east-1'})};
 }
 export async function runFinancialWave(input:unknown,sendOffer:(driverId:string,message:Row)=>Promise<void>,selectionPolicy?:Row) {
  const config=configuration(),{db,cognito,rollout}=clients();
@@ -141,6 +143,76 @@ export async function financialCodReturn(action:string,body:Row,accessToken:stri
  if(action==='confirm_return')return service.confirmReceipt(body);
  if(action==='consent_return')return createReturnDisposition({db,enableFullCash:config.enableFullCash,enableDeliveryFunding:config.enableDeliveryFunding,authenticate:async()=>{const actor=await authenticateFinancialIdentity(cognito,accessToken,'MERCHANT_OWNER');await rollout.order(body.orderId,'DRAIN');return actor;}}).recordReadiness(body);
  throw Error('INVALID_COD_RETURN');
+}
+
+const merchantExceptionGrants:Readonly<Record<string,readonly string[]>>=Object.freeze({
+ merchant_cancel_before_pickup:['orders.cancel_after_acceptance'],
+ cancel_before_pickup:['orders.cancel_after_acceptance'],
+ confirm_customer_cancellation:['orders.cancel_after_acceptance'],
+ record_merchant_cancellation_retention:['orders.cancel_after_acceptance'],
+ read_merchant_cancellation:['orders.cancel_after_acceptance'],
+ read_return:['orders.return_readiness','orders.return_receipt'],
+ consent_return:['orders.return_readiness'],
+ confirm_return:['orders.return_receipt'],
+ read_return_continuation:['orders.return_receipt'],
+ receive_return_remainder:['orders.return_receipt'],
+});
+const merchantDevices=require('../merchant-runtime/functions/auth/branch_devices');
+export async function authorizeMerchantDeviceException(raw:unknown,event:Row,deviceAccess=merchantDevices){
+  const {body,operation}=event;
+  if(!Object.prototype.hasOwnProperty.call(merchantExceptionGrants,operation))
+   throw Object.assign(Error('FORBIDDEN'),{code:'FORBIDDEN'});
+  const access=await deviceAccess.reception(raw,event.deviceToken),{b,d}=access;
+  const {s,m,authorization,common}=await deviceAccess.employeeAccess(raw,{headers:{'X-Staff-Session':event.staffSession}},access,{allowOwner:true});
+  const grants=merchantExceptionGrants[operation];
+  const allowed=s.actorType==='OWNER'||grants.some(grant=>
+   authorization?.permissions?.includes(grant)&&(m.role==='BRANCH_MANAGER'||(m.role==='OPERATIONAL_EMPLOYEE'&&grant==='orders.return_receipt')));
+  if(!allowed||s.storeOnly!==true||s.ownerId!==b.ownerId||b.businessId!==body.branchId)
+   throw Object.assign(Error('FORBIDDEN'),{code:'FORBIDDEN'});
+  const actor:MerchantOperator={kind:'MERCHANT_OPERATOR',subjectId:s.subjectId,ownerId:b.ownerId,branchId:b.businessId,sessionId:s.sessionId,deviceId:d.deviceId};
+  return {actor,guards:[deviceAccess.check(d,' AND expiresAt>:now',{':now':Math.floor(Date.now()/1000)}),...common.filter((item:Row)=>item.ConditionCheck?.Key?.pk!=='ACCOUNT_LIFECYCLE#MERCHANT#'+b.ownerId) ]};
+}
+async function financialMerchantDeviceException(event:Row){
+ if(Object.keys(event).sort().join(',')!=='action,body,deviceToken,operation,staffSession'||
+    typeof event.operation!=='string'||!Object.prototype.hasOwnProperty.call(merchantExceptionGrants,event.operation)||
+    typeof event.deviceToken!=='string'||typeof event.staffSession!=='string'||typeof event.body?.branchId!=='string')
+  throw Object.assign(Error('UNAUTHORIZED'),{code:'UNAUTHORIZED'});
+ const {body,operation}=event, cancel=merchantExceptionGrants[operation].includes('orders.cancel_after_acceptance');
+ const config=configuration(),{db,raw,rollout}=clients();
+ if(cancel&&process.env.FINANCIAL_COD_ASSIGNMENTS_MODE!=='REQUIRED')throw Error('COD_ASSIGNMENTS_DISABLED');
+ if(!cancel&&process.env.FINANCIAL_COD_RETURNS_MODE!=='REQUIRED')throw Error('COD_RETURNS_DISABLED');
+ const authority=()=>authorizeMerchantDeviceException(raw,event);
+ const authenticate=async()=>{const {actor}=await authority();await rollout.order(body.orderId,'DRAIN');return actor;};
+ const authorizeMerchantOperator=async(actor:MerchantOperator)=>{
+  const latest=await authority();
+  if(!equal(actor,latest.actor))throw Object.assign(Error('FORBIDDEN'),{code:'FORBIDDEN'});
+  return latest.guards;
+ };
+ const options={db,authenticate,authorizeMerchantOperator,enableFullCash:config.enableFullCash,enableDeliveryFunding:config.enableDeliveryFunding};
+ if(cancel){
+  await authenticate();
+  const order=await strongGet(db,financialDispatchTables().orders,{PK:'ORDER#'+body.orderId,SK:'META'});
+  if(!order||order.storeId!==body.branchId||order.status==='pending')throw Error('CANCELLATION_UNAVAILABLE');
+  const cancellation=createCustomerCancellation(options);
+  if(operation==='read_merchant_cancellation'){
+   if(Object.keys(body).sort().join(',')!=='branchId,orderId')throw Error('INVALID_CANCELLATION');
+   return cancellation.read(body.orderId,body.branchId);
+  }
+  if(operation==='record_merchant_cancellation_retention')return cancellation.recordMerchantRetention(body);
+  if(operation==='confirm_customer_cancellation')return cancellation.confirmNoPreparation(body);
+  if(operation==='cancel_before_pickup')return createStagingCodReassignment({...options,cancelActorKind:'MERCHANT_OPERATOR',reassignmentWindowSeconds:120}).cancelBeforePickup(body);
+  if(Object.keys(body).sort().join(',')!=='branchId,cashCollected,goodsRetainedByBranch,idempotencyKey,orderId,preparationState,reason')throw Error('INVALID_CANCELLATION');
+  if(order.financialAcceptance)return createStagingCodReassignment({...options,cancelActorKind:'MERCHANT_OPERATOR',reassignmentWindowSeconds:120,merchantCancellation:{reason:body.reason,preparationState:body.preparationState,idempotencyKey:body.idempotencyKey}}).cancelBeforePickup({orderId:body.orderId,branchId:body.branchId,offerId:order.financialAcceptance.offerId,attempt:order.assignmentAttemptCounter,goodsRetainedByBranch:body.goodsRetainedByBranch,cashCollected:body.cashCollected});
+  return cancellation.merchantCancelUnassigned(body);
+ }
+ if(operation==='consent_return')return createReturnDisposition(options).recordReadiness(body);
+ if(operation==='read_return_continuation'||operation==='receive_return_remainder'){
+  if(Object.prototype.hasOwnProperty.call(body,'action'))throw Error('INVALID_RETURN_CONTINUATION');
+  const action=operation==='read_return_continuation'?'READ_RETURN_CONTINUATION':'RECEIVE_RETURN_REMAINDER';
+  return createReturnContinuation(options).execute({...body,action},'MERCHANT_OWNER');
+ }
+ const returns=createStagingCodReturn(options);
+ return operation==='read_return'?returns.readReturn(body):returns.confirmReceipt(body);
 }
 
 /** AWS IAM invocation only; not an action accepted by any customer/driver HTTP proxy.
@@ -234,10 +306,11 @@ export async function financialAcceptanceHandler(event:Row) {
  if(['customer_order_complaint','staff_order_complaint'].includes(event?.action))return customerOrderComplaintHandler(event);
  if(event?.action==='driver_quality_case')return driverQualityHandler(event);
  if(event?.action==='cancellation_compensation')return cancellationCompensationHandler(event);
- if(event?.action==='merchant_handover')return merchantHandoverHandler(event);
+ if(['merchant_handover','merchant_device_handover'].includes(event?.action))return merchantHandoverHandler(event);
  if(event?.action==='staff_order_management')return staffOrderManagementHandler(event);
  if(event?.action==='reconcile_return_receipt'){try{return {statusCode:200,result:await reconcileVerifiedReturnReceipt(event)};}catch{return {statusCode:409,code:'RETURN_CUSTODY_CONFLICT'};}}
  try {
+  if(event?.action==='merchant_device_exception')return {statusCode:200,result:await financialMerchantDeviceException(event)};
   if(event?.action==='validate_push_reference'){if(Object.keys(event).sort().join(',')!=='action,body')throw Error('INVALID_FINANCIAL_ACCEPTANCE');configuration();const {db}=clients();return {statusCode:200,result:await createStagingFinancialPushValidation({db})(event.body)};}
 
   if(!event||Object.keys(event).sort().join(',')!=='accessToken,action,body'||!['customer_cash_case','driver_cash_case','staff_cash_case','merchant_cancel_before_pickup','exception_case_admin','read_offer','accept','decline','complete_cod','request_return','arrive_return','read_return','confirm_return','consent_return','set_return_acceptance','return_case_owner','return_case_driver','report_return_obstacle','read_customer_cancellation','request_customer_cancellation','confirm_customer_cancellation','read_merchant_cancellation','record_merchant_cancellation_retention','unassign_financial','cancel_before_pickup','start_delivery_attempt','read_delivery_attempt','record_contact_attempt'].includes(event.action)||typeof event.accessToken!=='string')throw Error('INVALID_FINANCIAL_ACCEPTANCE');
@@ -245,6 +318,10 @@ export async function financialAcceptanceHandler(event:Row) {
   return {statusCode:200,result};
  } catch(error:any) {
   if(event?.action==='exception_case_admin')require('../../shared/case-evidence-diagnostics-20261025').report(error,event.body?.action);
+  if(!production && event?.action==='merchant_device_exception' &&
+     event.operation==='merchant_cancel_before_pickup'){
+   require('../../shared/case-evidence-diagnostics-20261025').report(error,'MERCHANT_CANCEL_BEFORE_PICKUP');
+  }
   const candidate=error?.code??error?.message;
   if(production && ['FINANCIAL_IDENTITY_NOT_CONFIGURED','FINANCIAL_DISPATCH_DISABLED'].includes(candidate))return {statusCode:503,code:candidate};
   const allowed=['DRIVER_QUALITY_REVIEW_CONFLICT','INVALID_DRIVER_QUALITY_REVIEW','DRIVER_QUALITY_ATTEMPT_UNAVAILABLE','DRIVER_QUALITY_SOURCE_NOT_REVIEWABLE','DRIVER_QUALITY_REVIEW_LIMIT','DRIVER_QUALITY_APPEAL_OPEN','DRIVER_QUALITY_APPEAL_CONFLICT','DRIVER_RATING_REVIEW_CONFLICT','INVALID_DRIVER_RATING_REVIEW','DRIVER_RATING_SOURCE_UNAVAILABLE','DRIVER_RATING_REVIEW_LIMIT','DRIVER_RATING_AGGREGATE_UNVERIFIED','DRIVER_RATING_APPEAL_CONFLICT','DRIVER_TIMING_REVIEW_CONFLICT','INVALID_DRIVER_TIMING_REVIEW','DRIVER_TIMING_ATTEMPT_UNAVAILABLE','DRIVER_TIMING_SOURCE_NOT_REVIEWABLE','DRIVER_TIMING_REVIEW_LIMIT','DRIVER_TIMING_APPEAL_OPEN','DRIVER_TIMING_APPEAL_CONFLICT',"INVALID_CASH_REVIEW","CASH_REVIEW_CONFLICT","CASH_REVIEW_FORBIDDEN","CASH_REVIEW_PROOF_REQUIRED","CASH_REVIEW_UNAVAILABLE","CASH_REVIEW_CLOSED","CASH_REVIEW_LIMIT","CASH_REVIEW_MATCHING_REPORTS_REQUIRED","CASH_REVIEW_REFUNDS_ALREADY_RESERVED","CASH_REVIEW_NO_SHORTFALL","CASH_REVIEW_FINANCIAL_ADJUSTMENT_REQUIRED","REFUND_SOURCE_INVALID","REFUND_ALREADY_EXISTS","REFUND_EXCEEDS_COLLECTED","REFUND_SOURCE_NOT_ELIGIBLE","REFUND_STATE_CONFLICT","REFUND_EXECUTION_PROOF_REQUIRED","REFUND_CUSTODIAN_REQUIRED","REFUND_SOURCE_PROOF_CHANGED","REFUND_CUSTOMER_ACK_REQUIRED","REFUND_RECONCILIATION_REQUIRED","REFUND_COLLECTION_PROOF_CHANGED","PAYOUT_CASHBOX_UNAVAILABLE","PAYOUT_CASH_CUSTODIAN_REQUIRED","PAYOUT_CASH_OPENING_REQUIRED","PAYOUT_CASH_INSUFFICIENT","PAYOUT_CASH_COUNT_UNRESOLVED","PAYOUT_CASH_BALANCE_PROOF_INVALID","RETURN_CONTINUATION_CONFLICT","INVALID_RETURN_CONTINUATION","RETURN_ITEM_PLAN_REQUIRED","RETURN_ITEM_PLAN_LOCKED","RETURN_RECIPIENT_UNAVAILABLE","RETURN_RECIPIENT_REQUIRED","RETURN_HANDOVER_REQUIRED","RETURN_LOSS_FINDING_REQUIRED","RETURN_DISPOSAL_AUTHORIZATION_REQUIRED","RETURN_CUSTODY_WORK_REMAINS","CASE_APPEAL_ALREADY_OPEN","CASE_APPEAL_WINDOW_EXPIRED","EXCEPTION_APPEAL_PENDING","INVALID_RETURN_ITEM_PLAN","RETURN_ITEM_PLAN_CONFLICT","RETURN_ITEMS_INVALID","EXCEPTION_FINANCIAL_CONFLICT","INVALID_EXCEPTION_FINANCIAL_ACTION","EXCEPTION_FINANCIAL_CUSTODY_REQUIRED","EXCEPTION_FINANCIAL_FINDING_REQUIRED","EXCEPTION_FINANCIAL_APPROVAL_REQUIRED","EXCEPTION_ENTITLEMENTS_ALREADY_POSTED","EXCEPTION_GUARANTEE_ALLOCATION_INVALID","EXCEPTION_GUARANTEE_CHANGED","EXCEPTION_RETAINED_DEADLINE_REQUIRED","EXCEPTION_GUARANTEE_ALREADY_RESOLVED","EXCEPTION_WALLET_UNAVAILABLE","EXCEPTION_INSUFFICIENT_AVAILABLE_BALANCE","EXCEPTION_ENTITLEMENT_POLICY_CONFLICT","EXCEPTION_VERIFIED_ATTEMPT_REQUIRED","EXCEPTION_COMPENSATION_AGREEMENT_REQUIRED","EXCEPTION_FINANCIAL_WORK_REMAINS","EXCEPTION_MERCHANT_PAYOUT_PENDING","EXCEPTION_CLOSURE_CONFLICT",'INVALID_RETURN_GUARANTEE_REVIEW','RETURN_GUARANTEE_REVIEW_CONFLICT','RETURN_GUARANTEE_FINDING_REQUIRED','RETURN_CUSTODY_CONFLICT','RETURN_OPERATIONS_CONFLICT','INVALID_RETURN_OPERATIONS','RETURN_OBSTACLE_ALREADY_RECORDED','RETURN_OPERATIONS_UNAVAILABLE','INDEPENDENT_EVIDENCE_REQUIRED','EXCEPTION_FINDING_CONFLICT','INVALID_EXCEPTION_FINDING','EXCEPTION_EVIDENCE_REQUIRED','CANCELLATION_REASON_REQUIRED','INVALID_RETURN_DISPOSITION','RETURN_DISPOSITION_CONFLICT','RETURN_DISPOSITION_UNAVAILABLE','RETURN_BRANCH_READINESS_REQUIRED','INVALID_EXCEPTION_CASE_ACTION','EXCEPTION_CASE_CONFLICT','EXCEPTION_CASE_UNAVAILABLE','EXCEPTION_CASE_ACTION_NOT_ALLOWED','EXCEPTION_CASE_EVIDENCE_LIMIT','EXCEPTION_EMPLOYEE_UNAVAILABLE','EXCEPTION_PERMISSION_REQUIRED','EXCEPTION_APPROVAL_LIMIT','CANCELLATION_RETAINED_PROOF_REQUIRED','EXCEPTION_CASE_POLICY_UNAVAILABLE','INVALID_EXCEPTION_CASE_POLICY','INVALID_CANCELLATION','CANCELLATION_CONFLICT','CANCELLATION_UNAVAILABLE','CANCELLATION_POLICY_REQUIRED','CANCELLATION_AFTER_PICKUP_OR_TERMINAL','CANCELLATION_ASSIGNED_REVIEW_REQUIRED','CANCELLATION_FINANCIAL_REVIEW_REQUIRED','CANCELLATION_PREPARATION_REVIEW_REQUIRED','INVALID_DELIVERY_ATTEMPT','DELIVERY_ATTEMPT_CONFLICT','ORDER_EXCEPTION_POLICY_REQUIRED','ARRIVAL_LOCATION_REQUIRED','ARRIVAL_LOCATION_STALE','ARRIVAL_OUTSIDE_RADIUS','CONTACT_ATTEMPT_TOO_SOON','NO_RESPONSE_REQUIREMENTS_NOT_MET','EXCEPTION_SETTINGS_UNAVAILABLE','INVALID_EXCEPTION_SETTINGS','FINANCIAL_SETTLEMENT_NOT_CONFIGURED','FULL_CASH_COMPLETION_DISABLED','INVALID_FULL_CASH_COMPLETION','FULL_CASH_COMPLETION_CONFLICT','FULL_CASH_WALLET_UNAVAILABLE','FULL_CASH_PARTY_UNAVAILABLE','FULL_CASH_BUDGET_COMMITMENT_REQUIRED','FULL_CASH_LEGACY_FUNDING_CONFLICT','FULL_CASH_AGREEMENT_REQUIRED','FULL_CASH_PRECISION_UNSUPPORTED','DELIVERY_FUNDING_NOT_CONFIGURED','FINANCE_ROLLOUT_OUT_OF_SCOPE','FINANCE_ROLLOUT_ADMISSION_CLOSED','FINANCE_ROLLOUT_NOT_CONFIGURED','COD_ASSIGNMENTS_DISABLED','COD_ASSIGNMENT_CONFLICT','COD_ASSIGNMENT_UNAVAILABLE','INVALID_COD_ASSIGNMENT','FORBIDDEN','COD_RETURNS_DISABLED','INVALID_COD_RETURN','COD_RETURN_CONFLICT','COD_CASH_REVIEW_REQUIRED','COD_RETURN_FUNDING_UNAVAILABLE','COD_RETURN_WALLET_UNAVAILABLE','COD_RETURN_UNAVAILABLE','COD_COMPLETION_DISABLED','INVALID_COD_COMPLETION','COD_COMPLETION_CONFLICT','COD_FUNDING_UNAVAILABLE','COD_WALLET_UNAVAILABLE','COD_AGREEMENT_REQUIRED','UNAUTHORIZED','FINANCIAL_DISPATCH_DISABLED','INVALID_FINANCIAL_ACCEPTANCE','FINANCIAL_ACCEPTANCE_CONFLICT','INSUFFICIENT_BALANCE','DRIVER_WALLET_UNAVAILABLE'];
