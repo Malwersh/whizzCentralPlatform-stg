@@ -1,0 +1,48 @@
+{
+  "accountId": "746727375268",
+  "stackStatus": "CREATE_COMPLETE",
+  "identities": [
+    {
+      "application": "Customer",
+      "poolId": "us-east-1_rNtNKVsVf",
+      "clientId": "3e8p0ouglrprpd0a3pc91du0hg",
+      "publicRegistrationDisabled": true,
+      "deletionProtection": "ACTIVE",
+      "clientSecret": false,
+      "flows": [
+        "ALLOW_CUSTOM_AUTH",
+        "ALLOW_REFRESH_TOKEN_AUTH"
+      ],
+      "triggersAttached": false
+    },
+    {
+      "application": "Driver",
+      "poolId": "us-east-1_5sUT54eCB",
+      "clientId": "59to4hbat3lv2fvosa49afu0gi",
+      "publicRegistrationDisabled": true,
+      "deletionProtection": "ACTIVE",
+      "clientSecret": false,
+      "flows": [
+        "ALLOW_CUSTOM_AUTH",
+        "ALLOW_REFRESH_TOKEN_AUTH"
+      ],
+      "triggersAttached": false
+    },
+    {
+      "application": "Merchant",
+      "poolId": "us-east-1_2sKZ4fGbZ",
+      "clientId": "5l8ng11uudg146crop63926svq",
+      "publicRegistrationDisabled": true,
+      "deletionProtection": "ACTIVE",
+      "clientSecret": false,
+      "flows": [
+        "ALLOW_CUSTOM_AUTH",
+        "ALLOW_REFRESH_TOKEN_AUTH"
+      ],
+      "triggersAttached": false
+    }
+  ],
+  "usersCreated": 0,
+  "smsSent": 0,
+  "phoneLoginActivated": false
+}
