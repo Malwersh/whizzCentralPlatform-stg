@@ -35,6 +35,8 @@ Resources:
           AttributeType: S
         - AttributeName: businessId
           AttributeType: S
+        - AttributeName: storeId
+          AttributeType: S
 
       KeySchema:
         - AttributeName: PK
@@ -76,6 +78,29 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
+
+        - IndexName: GSI_StoreId
+          KeySchema:
+            - AttributeName: storeId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: INCLUDE
+            NonKeyAttributes:
+              - orderId
+              - businessId
+              - customerId
+              - userId
+              - status
+              - orderStatus
+              - totalAmount
+              - total
+              - pricing
+              - amount
+              - isDeleted
+              - deletedAt
+              - deletionRequestId
 
 Outputs:
   WizzOrdersTableName:

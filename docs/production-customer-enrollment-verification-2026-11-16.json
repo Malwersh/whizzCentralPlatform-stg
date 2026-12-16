@@ -1,0 +1,27 @@
+{
+  "accountId": "746727375268",
+  "stackStatus": "CREATE_COMPLETE",
+  "functionState": "Active",
+  "otpEnabled": false,
+  "disabledInvocationCheck": "PASS",
+  "apiUrl": "https://41zvbbtw6e.execute-api.us-east-1.amazonaws.com/production",
+  "recordsCreatedByCheck": 0,
+  "providerSecretReadByCheck": false,
+  "apiChecks": [
+    {
+      "route": "/auth/phone/send",
+      "status": 503,
+      "disabledCheck": "PASS"
+    },
+    {
+      "route": "/auth/phone/verify",
+      "status": 503,
+      "disabledCheck": "PASS"
+    },
+    {
+      "route": "/legal",
+      "status": 503,
+      "disabledCheck": "PASS"
+    }
+  ]
+}

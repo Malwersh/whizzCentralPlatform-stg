@@ -1,0 +1,33 @@
+{
+  "accountId": "746727375268",
+  "provider": "OTPIQ",
+  "status": "PROVIDER_DELIVERY_CONFIRMED_REGISTRATION_ACCEPTANCE_PENDING",
+  "applications": [
+    "CUSTOMER",
+    "DRIVER",
+    "MERCHANT"
+  ],
+  "providerKeyPresent": true,
+  "integrityKeysPresent": true,
+  "otpEnabled": false,
+  "secrets": [
+    "wizz/production/customer/otp",
+    "wizz/production/driver/otp",
+    "wizz/production/merchant/otp"
+  ],
+  "secretValuesRecorded": false,
+  "requiredUserAction": null,
+  "providerDeliveryTest": {
+    "apiAccepted": true,
+    "httpStatus": 200,
+    "recipientConfirmedDelivery": true,
+    "scope": "Direct provider delivery only; not application enrollment or OTP verification",
+    "earlierAttemptHttpStatus": 403,
+    "earlierFailureRootCause": "NOT_ESTABLISHED"
+  },
+  "validation": {
+    "nodePhoneTestsPassed": 33,
+    "infrastructureTestsPassed": 12,
+    "liveApplicationVerifyTested": false
+  }
+}

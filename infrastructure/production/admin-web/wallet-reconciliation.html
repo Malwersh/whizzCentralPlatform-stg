@@ -1,0 +1,9 @@
+<section id="wallet-reconciliation" aria-labelledby="wallet-reconciliation-title">
+  <header><h2 id="wallet-reconciliation-title">المطابقة المالية</h2><button id="wallet-reconciliation-run" type="button">فحص الأرصدة والحجوزات</button></header>
+  <p>فحص للقراءة فقط. قد تتغير الأرصدة أثناء قراءة الجداول ويحتاج أي فرق إلى مراجعة.</p>
+  <p id="wallet-reconciliation-status" role="status" aria-live="polite"></p>
+  <div id="wallet-reconciliation-result" hidden>
+    <div style="overflow-x:auto"><table><caption>مطابقة المحافظ</caption><thead><tr><th>المحفظة</th><th>المتاح</th><th>المحجوز</th><th>صافي القيود</th><th>الفرق</th><th>الحالة</th></tr></thead><tbody id="wallet-reconciliation-balances"></tbody></table></div>
+    <div id="wallet-reconciliation-issues-table" style="overflow-x:auto"><table><caption>ملاحظات للمراجعة</caption><thead><tr><th>المحفظة</th><th>المرجع</th><th>المبلغ</th><th>الملاحظة</th></tr></thead><tbody id="wallet-reconciliation-issues"></tbody></table></div>
+  </div>
+</section>

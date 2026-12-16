@@ -1,0 +1,10 @@
+{
+  "accountId": "746727375268",
+  "stack": "wizz-production-identity-admin",
+  "changeSet": "arn:aws:cloudformation:us-east-1:746727375268:changeSet/software-mfa-1794879113/c2989497-fa2d-4db2-8b9c-1b9839e238d8",
+  "status": "DEPLOYED_VERIFIED",
+  "usersPresent": false,
+  "poolMfaMode": "OPTIONAL_FOR_ENROLLMENT",
+  "operationalApiMfaRequired": true,
+  "softwareMfaEnabled": true
+}

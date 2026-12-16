@@ -76,7 +76,7 @@ exports.sendMerchantOrderTokens = async (event) => {
     const body = JSON.parse(event.body || '{}');
 
     const tokens = Array.isArray(body.tokens) ? body.tokens.map((t) => String(t || '').trim()).filter(Boolean) : [];
-    const action = String(body.action || body.event || '').trim();
+    const action = String(body.action || body.event || '').trim().toLowerCase();
     const orderId = String(body.orderId || '').trim();
 
     const orderNumber = body.orderNumber ? String(body.orderNumber).trim() : '';
@@ -134,7 +134,10 @@ exports.sendMerchantOrderTokens = async (event) => {
       }
     };
 
-    const result = await messaging.sendEachForMulticast(multicastMessage);
+    const payload = action === 'new_order'
+      ? multicastMessage
+      : require('../utils/notification-sound-message').applySound(multicastMessage, null, 'merchant_orders');
+    const result = await messaging.sendEachForMulticast(payload);
 
     const failures = [];
     result.responses.forEach((r, i) => {
