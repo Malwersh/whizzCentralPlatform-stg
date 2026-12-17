@@ -33,7 +33,13 @@ async function getFirebaseApp() {
 
 async function getMessaging() {
   const app = await getFirebaseApp();
-  return app.messaging();
+  const messaging = app.messaging();
+  try {
+    const { wrapMessagingWithHms } = require('./hms-push');
+    return wrapMessagingWithHms(messaging);
+  } catch (_) {
+    return messaging;
+  }
 }
 
 module.exports = {
