@@ -1,4 +1,5 @@
 'use strict';
+const { actions: businessActions, changeBusinessSubscription, createBusinessStatusBroadcast, readBusinessStatus } = require('./production-business-status');
 const { forwardOrderEvents } = require('../../driver-performance-projection/order-forwarder');
 
 const { CognitoJwtVerifier } = require('aws-jwt-verify');
@@ -156,7 +157,7 @@ async function removeDriverConnection(db, driverId, connectionId) {
   }
 }
 
-function createGateway({ db, verify, send, now = () => Math.floor(Date.now() / 1000) }) {
+function createGateway({ db, verify, send, businessStatus, now = () => Math.floor(Date.now() / 1000) }) {
   return async event => {
     const { connectionId, routeKey, stage } = event?.requestContext || {};
     if (stage !== 'production' || !connectionKey(connectionId)) return response(400, 'INVALID_REALTIME_REQUEST');
@@ -235,6 +236,10 @@ function createGateway({ db, verify, send, now = () => Math.floor(Date.now() / 1
     if (['ping', 'heartbeat'].includes(action)) {
       await send(connectionId, { type: action === 'ping' ? 'pong' : 'heartbeat_response' });
       return response(200, 'OK');
+    }
+    if (businessStatus && businessActions.has(action)) {
+      const result = await changeBusinessSubscription({ db, send, readStatus: businessStatus, connectionId, scope, action, input });
+      return response(...result);
     }
     if (['subscribe_order','unsubscribe_order','get_order_status'].includes(action)) {
       const orderId = input.orderId ?? input.order_id;
@@ -336,8 +341,8 @@ function createBroadcast({ db, send, streamArn, dispatchReady, forwardPerformanc
         next.exceptionCancellation?.state==='REQUESTED';
       const resumedAfterReview=previous?.exceptionCancellation?.state==='REQUESTED'&&
         next.exceptionCancellation?.state==='DECLINED';
-      const becameReady=next.status==='ready_for_pickup'&&next.deliveryJobId==null&&
-        (resumedAfterReview||(previous?.status!=='ready_for_pickup'&&previous?.orderStatus!=='ready_for_pickup'));
+      const becameReady=next.status==='ready_for_pickup'&&
+        (resumedAfterReview||(next.deliveryJobId==null&&previous?.status!=='ready_for_pickup'&&previous?.orderStatus!=='ready_for_pickup'));
       if (dispatchReady && record.eventName === 'MODIFY' && previous && (enteredCancellationReview||becameReady)) {
         const fields = ['PK','SK','orderId','status','orderStatus','storeId','businessId',
           'financialSearch','deliveryJobId','financialRelease','excludedDrivers','exceptionCancellation'];
@@ -412,15 +417,28 @@ function dependencies() {
   };
 }
 
-let gateway, broadcast, tripBroadcast;
+let gateway, broadcast, tripBroadcast, businessBroadcast;
 exports.gateway = event => {
-  gateway ??= createGateway({ ...dependencies(), verify: createVerifier(new CognitoIdentityProviderClient({ maxAttempts: 2 })) });
+  gateway ??= createGateway({ ...dependencies(), businessStatus: process.env.BUSINESS_STATUS_ENABLED === 'true' ? readBusinessStatus : undefined, verify: createVerifier(new CognitoIdentityProviderClient({ maxAttempts: 2 })) });
   return gateway(event);
 };
 exports.broadcast = event => {
   if (event?.source==='wizz.driver-location-438') {
     tripBroadcast ??= createTripBroadcast(dependencies());
     return tripBroadcast(event);
+  }
+  const businessStream = process.env.BUSINESS_STATUS_STREAM_ARN;
+  if (businessStream && event?.Records?.length && event.Records.every(record => record.eventSourceARN === businessStream)) {
+    if (!businessBroadcast) {
+      const deps = dependencies();
+      const now = () => Math.floor(Date.now() / 1000);
+      businessBroadcast = createBusinessStatusBroadcast({ ...deps, streamArn: businessStream, now,
+        readStatus: readBusinessStatus,
+        getConnection: connectionId => get(deps.db, tables.connections, { connectionId }),
+        validScope: scope => validScope(deps.db, scope, now()),
+      });
+    }
+    return businessBroadcast(event);
   }
   const streamArn = process.env.ORDER_STREAM_ARN;
   if (!/^arn:aws:dynamodb:us-east-1:746727375268:table\/wizz-production-Orders\/stream\/[\w.:-]+$/.test(streamArn || '')) {
