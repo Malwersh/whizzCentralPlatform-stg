@@ -1,0 +1,2922 @@
+{
+  "sourceAccountId": "699561669180",
+  "targetAccountId": "746727375268",
+  "metadataOnly": true,
+  "recordsRead": 0,
+  "tables": [
+    {
+      "sourceTable": "DriverPerformanceSnapshots_staging",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "nextAttemptAt",
+          "AttributeType": "N"
+        },
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "queuePartition",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "ByDue",
+          "KeySchema": [
+            {
+              "AttributeName": "queuePartition",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "nextAttemptAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "INCLUDE",
+            "NonKeyAttributes": [
+              "driverId"
+            ]
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "expiresAt"
+      }
+    },
+    {
+      "sourceTable": "WaveOffers_staging",
+      "keySchema": [
+        {
+          "AttributeName": "orderId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "SK",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "SK",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "driverId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "orderId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sentAt",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "driverId-sentAt-index",
+          "KeySchema": [
+            {
+              "AttributeName": "driverId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "sentAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {
+        "StreamEnabled": true,
+        "StreamViewType": "NEW_AND_OLD_IMAGES"
+      },
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "WhizzDrivers_otp_sessions_staging",
+      "keySchema": [
+        {
+          "AttributeName": "id",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "id",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "expiresAt"
+      }
+    },
+    {
+      "sourceTable": "WhizzDrivers_staging",
+      "keySchema": [
+        {
+          "AttributeName": "driverId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "driverId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {
+        "StreamEnabled": true,
+        "StreamViewType": "NEW_AND_OLD_IMAGES"
+      },
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WhizzMerchants_BusinessSubcategories",
+      "keySchema": [
+        {
+          "AttributeName": "subcategoryId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "businessType",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "subcategoryId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "BusinessTypeIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "businessType",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WhizzMerchants_BusinessWorkingHours",
+      "keySchema": [
+        {
+          "AttributeName": "businessId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "weekday",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "businessId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "weekday",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WhizzMerchants_Businesses",
+      "keySchema": [
+        {
+          "AttributeName": "businessId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "businessId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "email",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "email-index",
+          "KeySchema": [
+            {
+              "AttributeName": "email",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WhizzMerchants_Categories",
+      "keySchema": [
+        {
+          "AttributeName": "categoryId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "businessType",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "categoryId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "BusinessTypeIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "businessType",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WhizzMerchants_DeviceTokens",
+      "keySchema": [
+        {
+          "AttributeName": "tokenId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "merchantId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "tokenId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "MerchantDeviceIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "merchantId",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WhizzMerchants_Discounts",
+      "keySchema": [
+        {
+          "AttributeName": "discountId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "businessId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "discountId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "BusinessIdIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "businessId",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WhizzMerchants_GlobalProducts",
+      "keySchema": [
+        {
+          "AttributeName": "globalProductId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "barcode",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "categoryId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "globalProductId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "searchableName",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sku",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "BarcodeIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "barcode",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "SearchableNameCategoryIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "searchableName",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "categoryId",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "SkuIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "sku",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WhizzMerchants_Products",
+      "keySchema": [
+        {
+          "AttributeName": "productId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "businessId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "productId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "BusinessIdIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "businessId",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WhizzMerchants_RegionListings",
+      "keySchema": [
+        {
+          "AttributeName": "regionId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "metadataType",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "metadataType",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "regionId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzCentral_OrderLiveActivities_staging",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "WizzCentral_Platform_Discounts",
+      "keySchema": [
+        {
+          "AttributeName": "discountId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "code",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "discountId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "code-index",
+          "KeySchema": [
+            {
+              "AttributeName": "code",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzCentral_PushDeviceTokens_staging",
+      "keySchema": [
+        {
+          "AttributeName": "token",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "businessId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "subjectId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "token",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "SubjectIdIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "subjectId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "token",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "BusinessIdIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "businessId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "token",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzCentral_RegionAudit_staging",
+      "keySchema": [
+        {
+          "AttributeName": "audit_id",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "audit_id",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "changed_by",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "regionId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "timestamp",
+          "AttributeType": "N"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "region-index",
+          "KeySchema": [
+            {
+              "AttributeName": "regionId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "timestamp",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "user-index",
+          "KeySchema": [
+            {
+              "AttributeName": "changed_by",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "timestamp",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzCentral_RegionIndex_staging",
+      "keySchema": [
+        {
+          "AttributeName": "index_cell_id",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "h3_cell",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "index_cell_id",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "regionId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "region-id-index",
+          "KeySchema": [
+            {
+              "AttributeName": "regionId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "h3_cell",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "h3-index",
+          "KeySchema": [
+            {
+              "AttributeName": "h3_cell",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "regionId",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzCentral_RegionNeighbors_staging",
+      "keySchema": [
+        {
+          "AttributeName": "neighbor_pair_id",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "neighbor_pair_id",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "source_region_id",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "target_region_id",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "target-region-index",
+          "KeySchema": [
+            {
+              "AttributeName": "target_region_id",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "source_region_id",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "source-region-index",
+          "KeySchema": [
+            {
+              "AttributeName": "source_region_id",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "target_region_id",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzCentral_Regions",
+      "keySchema": [
+        {
+          "AttributeName": "regionId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "level_n",
+          "AttributeType": "N"
+        },
+        {
+          "AttributeName": "name_ar_lower",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "name_lower",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "parent_id",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "regionId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "search-name-index",
+          "KeySchema": [
+            {
+              "AttributeName": "name_lower",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "search-name-ar-index",
+          "KeySchema": [
+            {
+              "AttributeName": "name_ar_lower",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "parent-level-index",
+          "KeySchema": [
+            {
+              "AttributeName": "parent_id",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "level_n",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzCentral_RegionsDerived_staging",
+      "keySchema": [
+        {
+          "AttributeName": "regionId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "effective_is_active",
+          "AttributeType": "N"
+        },
+        {
+          "AttributeName": "level",
+          "AttributeType": "N"
+        },
+        {
+          "AttributeName": "parent_id",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "regionId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "parent-index",
+          "KeySchema": [
+            {
+              "AttributeName": "parent_id",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "level",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "level-index",
+          "KeySchema": [
+            {
+              "AttributeName": "level",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "regionId",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "active-regions-index",
+          "KeySchema": [
+            {
+              "AttributeName": "effective_is_active",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "level",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzDispatchJobs_staging",
+      "keySchema": [
+        {
+          "AttributeName": "orderId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "SK",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "SK",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "orderId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "status",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "orderId-index",
+          "KeySchema": [
+            {
+              "AttributeName": "orderId",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "DispatchReviewStatus340",
+          "KeySchema": [
+            {
+              "AttributeName": "status",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "orderId",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "KEYS_ONLY"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {
+        "StreamEnabled": true,
+        "StreamViewType": "NEW_IMAGE"
+      },
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzDriverLiveState_staging",
+      "keySchema": [
+        {
+          "AttributeName": "driverId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "driverId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzDriverPerformanceMetrics_staging",
+      "keySchema": [
+        {
+          "AttributeName": "PK",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "SK",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "PK",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "SK",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzOrders",
+      "keySchema": [
+        {
+          "AttributeName": "PK",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "SK",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "PK",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "SK",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "businessId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "createdAt",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "orderNumber",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "storeStatus",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "userId_gsi",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "GSI_User",
+          "KeySchema": [
+            {
+              "AttributeName": "userId_gsi",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "GSI_StoreStatus",
+          "KeySchema": [
+            {
+              "AttributeName": "storeStatus",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "GSI_BusinessId",
+          "KeySchema": [
+            {
+              "AttributeName": "businessId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "GSI_OrderNumber",
+          "KeySchema": [
+            {
+              "AttributeName": "orderNumber",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {
+        "StreamEnabled": true,
+        "StreamViewType": "NEW_AND_OLD_IMAGES"
+      },
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzUser_addresses_staging",
+      "keySchema": [
+        {
+          "AttributeName": "addressId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "addressId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "isDefault",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "userId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "userId-index",
+          "KeySchema": [
+            {
+              "AttributeName": "userId",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "userId-isDefault-index",
+          "KeySchema": [
+            {
+              "AttributeName": "userId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "isDefault",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "checkoutExpiresAt"
+      }
+    },
+    {
+      "sourceTable": "WizzUser_favorites_staging",
+      "keySchema": [
+        {
+          "AttributeName": "favoriteId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "businessId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "createdAt",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "favoriteId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "userId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "userId-createdAt-index",
+          "KeySchema": [
+            {
+              "AttributeName": "userId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "userId-businessId-index",
+          "KeySchema": [
+            {
+              "AttributeName": "userId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "businessId",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzUser_password_reset_tokens_staging",
+      "keySchema": [
+        {
+          "AttributeName": "identifier",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "identifier",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "token",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "token-index",
+          "KeySchema": [
+            {
+              "AttributeName": "token",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "expiresAt"
+      }
+    },
+    {
+      "sourceTable": "WizzUser_phone_auth_staging",
+      "keySchema": [
+        {
+          "AttributeName": "id",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "id",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "expiresAt"
+      }
+    },
+    {
+      "sourceTable": "WizzUser_phone_link_staging",
+      "keySchema": [
+        {
+          "AttributeName": "id",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "id",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "expiresAt"
+      }
+    },
+    {
+      "sourceTable": "WizzUser_temp_users_staging",
+      "keySchema": [
+        {
+          "AttributeName": "tempUserId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "email",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "phone",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "tempUserId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "email-index",
+          "KeySchema": [
+            {
+              "AttributeName": "email",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "phone-index",
+          "KeySchema": [
+            {
+              "AttributeName": "phone",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "WizzUser_transactions_staging",
+      "keySchema": [
+        {
+          "AttributeName": "transactionId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "createdAt",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "transactionId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "userId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "walletId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "walletId-createdAt-index",
+          "KeySchema": [
+            {
+              "AttributeName": "walletId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "userId-createdAt-index",
+          "KeySchema": [
+            {
+              "AttributeName": "userId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzUser_users_staging",
+      "keySchema": [
+        {
+          "AttributeName": "userId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "email",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "phone",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "userId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "email-index",
+          "KeySchema": [
+            {
+              "AttributeName": "email",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "phone-index",
+          "KeySchema": [
+            {
+              "AttributeName": "phone",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzUser_wallets_staging",
+      "keySchema": [
+        {
+          "AttributeName": "walletId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "userId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "walletId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "userId-index",
+          "KeySchema": [
+            {
+              "AttributeName": "userId",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzUser_websocket_connections_staging",
+      "keySchema": [
+        {
+          "AttributeName": "connectionId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "connectedAt",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "connectionId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "userId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "userId-connectedAt-index",
+          "KeySchema": [
+            {
+              "AttributeName": "userId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "connectedAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {
+        "StreamEnabled": true,
+        "StreamViewType": "NEW_AND_OLD_IMAGES"
+      },
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "WizzUser_websocket_subscriptions_staging",
+      "keySchema": [
+        {
+          "AttributeName": "subscriptionId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "createdAt",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "subscriptionId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "topic",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "userId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "topic-createdAt-index",
+          "KeySchema": [
+            {
+              "AttributeName": "topic",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "userId-topic-index",
+          "KeySchema": [
+            {
+              "AttributeName": "userId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "topic",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "chat-messages-staging",
+      "keySchema": [
+        {
+          "AttributeName": "sessionId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "messageKey",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "createdAt",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "messageKey",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "senderType",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sessionId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "SenderIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "senderType",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "chat-sessions-staging",
+      "keySchema": [
+        {
+          "AttributeName": "sessionId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "driverId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sessionId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "DriverIdIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "driverId",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "order-receiver-availability-subscriptions-staging",
+      "keySchema": [
+        {
+          "AttributeName": "subscriptionId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "connectionId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "subscriptionId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "ConnectionIdIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "connectionId",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "order-receiver-merchant-endpoints-staging",
+      "keySchema": [
+        {
+          "AttributeName": "merchantId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "endpointType",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "endpointType",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "merchantId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "order-receiver-timeout-logs-staging",
+      "keySchema": [
+        {
+          "AttributeName": "orderId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "timestamp",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "orderId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "timestamp",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "staging-AccountDeletion",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "expiresAt"
+      }
+    },
+    {
+      "sourceTable": "staging-AccountDeletionFinancialArchive",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-AuditLog",
+      "keySchema": [
+        {
+          "AttributeName": "datePartition",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "actorId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "createdAt",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "datePartition",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "targetId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "byActorId",
+          "KeySchema": [
+            {
+              "AttributeName": "actorId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "byTargetId",
+          "KeySchema": [
+            {
+              "AttributeName": "targetId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-DeliveryQuotes",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-DriverDemand",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "expiresAt"
+      }
+    },
+    {
+      "sourceTable": "staging-Holds",
+      "keySchema": [
+        {
+          "AttributeName": "orderId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "orderId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "statusCreatedAt",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "walletId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "byWalletIdActive",
+          "KeySchema": [
+            {
+              "AttributeName": "walletId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "statusCreatedAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {
+        "StreamEnabled": true,
+        "StreamViewType": "NEW_AND_OLD_IMAGES"
+      },
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-IdempotencyKeys",
+      "keySchema": [
+        {
+          "AttributeName": "idempotencyKey",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "idempotencyKey",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-LedgerEntries",
+      "keySchema": [
+        {
+          "AttributeName": "walletId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "createdAt",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "relatedOrderId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sequence",
+          "AttributeType": "N"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "txnId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "walletId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "byOrderId",
+          "KeySchema": [
+            {
+              "AttributeName": "relatedOrderId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "byTxnId",
+          "KeySchema": [
+            {
+              "AttributeName": "txnId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "sequence",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-MerchantPlatform",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "organizationPk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "organizationSk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "subjectPk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "subjectSk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "OrganizationIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "organizationPk",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "organizationSk",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "KEYS_ONLY"
+          }
+        },
+        {
+          "IndexName": "SubjectIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "subjectPk",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "subjectSk",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "KEYS_ONLY"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-PlatformStaff",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-SandboxPayments",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-StorefrontPointPreviewRate",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "expiresAtEpoch"
+      }
+    },
+    {
+      "sourceTable": "staging-TopupRequests",
+      "keySchema": [
+        {
+          "AttributeName": "topupId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "createdAt",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "driverId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "status",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "topupId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "byDriver",
+          "KeySchema": [
+            {
+              "AttributeName": "driverId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "byStatus",
+          "KeySchema": [
+            {
+              "AttributeName": "status",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-WalletLifecycle",
+      "keySchema": [
+        {
+          "AttributeName": "operationId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "nextAttemptAt",
+          "AttributeType": "N"
+        },
+        {
+          "AttributeName": "operationId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "queuePartition",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "ByDue",
+          "KeySchema": [
+            {
+              "AttributeName": "queuePartition",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "nextAttemptAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-WalletNotifications",
+      "keySchema": [
+        {
+          "AttributeName": "eventId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "createdAt",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "deliveryStatus",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "driverId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "eventId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "nextAttemptAt",
+          "AttributeType": "N"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "PendingDelivery",
+          "KeySchema": [
+            {
+              "AttributeName": "deliveryStatus",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "nextAttemptAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "ByDriver",
+          "KeySchema": [
+            {
+              "AttributeName": "driverId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "createdAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {
+        "StreamEnabled": true,
+        "StreamViewType": "NEW_IMAGE"
+      },
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "staging-Wallets",
+      "keySchema": [
+        {
+          "AttributeName": "walletId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "walletId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    },
+    {
+      "sourceTable": "staging-WizzOfferJourney",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "sk",
+          "KeyType": "RANGE"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "sk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "support-attachments-staging",
+      "keySchema": [
+        {
+          "AttributeName": "attachmentId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "attachmentId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "support-message-receipts-staging",
+      "keySchema": [
+        {
+          "AttributeName": "receiptId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "receiptId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "websocket-connections-staging",
+      "keySchema": [
+        {
+          "AttributeName": "connectionId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "businessId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "connectionId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "userId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "userType",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "UserTypeIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "userType",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "userId",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "BusinessIdIndex",
+          "KeySchema": [
+            {
+              "AttributeName": "businessId",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "websocket-subscriptions-staging",
+      "keySchema": [
+        {
+          "AttributeName": "subscriptionId",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "subscriptionId",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {},
+      "ttl": {
+        "TimeToLiveStatus": "ENABLED",
+        "AttributeName": "ttl"
+      }
+    },
+    {
+      "sourceTable": "whizz-order-ratings-staging",
+      "keySchema": [
+        {
+          "AttributeName": "pk",
+          "KeyType": "HASH"
+        }
+      ],
+      "attributeDefinitions": [
+        {
+          "AttributeName": "driverRatingKey",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "driverRatingSort",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "pk",
+          "AttributeType": "S"
+        }
+      ],
+      "globalSecondaryIndexes": [
+        {
+          "IndexName": "DriverRatingChronology281",
+          "KeySchema": [
+            {
+              "AttributeName": "driverRatingKey",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "driverRatingSort",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "KEYS_ONLY"
+          }
+        }
+      ],
+      "localSecondaryIndexes": [],
+      "streamSpecification": {
+        "StreamEnabled": true,
+        "StreamViewType": "NEW_AND_OLD_IMAGES"
+      },
+      "ttl": {
+        "TimeToLiveStatus": "DISABLED"
+      }
+    }
+  ]
+}

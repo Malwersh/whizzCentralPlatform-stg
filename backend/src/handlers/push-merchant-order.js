@@ -1,6 +1,9 @@
+const { createHash } = require('node:crypto');
+const { merchantOrderNotice } = require('../utils/merchant-order-notice-copy');
 const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
-const { DynamoDBDocumentClient, QueryCommand } = require('@aws-sdk/lib-dynamodb');
+const { DynamoDBDocumentClient, GetCommand, QueryCommand } = require('@aws-sdk/lib-dynamodb');
 
+const { recordNotice } = require('../../wallet-service/notification-worker/merchant-inbox');
 const { getMessaging } = require('../utils/firebase');
 const { ok, badRequest, unauthorized, serverError, corsHeaders } = require('../utils/http');
 
@@ -30,45 +33,17 @@ function toStringMap(obj) {
   return out;
 }
 
-function titleForAction(action) {
-  switch (String(action || '').toLowerCase()) {
-    case 'new_order':
-      return 'طلب جديد';
-    case 'cancelled_by_customer':
-    case 'canceled_by_user':
-      return 'تم إلغاء الطلب من العميل';
-    case 'cancelled_by_store':
-    case 'canceled_by_store':
-      return 'تم إلغاء الطلب';
-    case 'order_status_update':
-      return 'تحديث على طلب';
-    default:
-      return 'إشعار للمطعم';
+async function sendMerchantOrder(event, allowedTokens) {
+  if (process.env.STAGE === 'staging' && TOKENS_TABLE !== 'WizzCentral_PushDeviceTokens_staging') {
+    return serverError('Merchant push registry unavailable');
   }
-}
-
-function bodyForAction({ action, orderNumber, businessName, customerName, totalAmount }) {
-  const parts = [];
-
-  const safeOrder = orderNumber ? `#${orderNumber}` : null;
-  if (safeOrder) parts.push(`طلب ${safeOrder}`);
-  if (businessName) parts.push(`من ${businessName}`);
-
-  const base = parts.length ? parts.join(' - ') : 'افتح التطبيق لعرض التفاصيل';
-
-  if (String(action || '').toLowerCase() === 'new_order') {
-    const extra = [];
-    if (customerName) extra.push(customerName);
-    if (totalAmount !== undefined && totalAmount !== null && String(totalAmount) !== '') {
-      extra.push(`${totalAmount} IQD`);
+  if(event?.action==='commercial_notice'&&!event.httpMethod&&!event.requestContext)return require('../utils/commercial-sharing-push').send(event,{db:dynamodb,getMessaging,tokensTable:TOKENS_TABLE});
+  if(['ownership_invitation','ownership_accepted','ownership_completed'].includes(event?.action)&&!event.httpMethod&&!event.requestContext&&process.env.STAGE==='staging'){
+    if(event.action==='ownership_accepted'&&event.organizationId!==process.env.OWNERSHIP_ACCEPTANCE_ORGANIZATION_ID){
+      return {skipped:true};
     }
-    return extra.length ? `${base} - ${extra.join(' - ')}` : base;
+    return require('../utils/ownership-invitation-push').send(event,{db:dynamodb,getMessaging,tokensTable:TOKENS_TABLE});
   }
-
-  return base;
-}
-
-exports.sendMerchantOrder = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 200, headers: corsHeaders, body: '' };
   }
@@ -84,34 +59,64 @@ exports.sendMerchantOrder = async (event) => {
   try {
     const body = JSON.parse(event.body || '{}');
 
-    const subjectId = String(body.subjectId || body.merchantUserId || '').trim();
+    let subjectId = String(body.subjectId || body.merchantUserId || '').trim();
     const businessId = body.businessId ? String(body.businessId).trim() : '';
-    const action = String(body.action || body.event || '').trim();
+    const action = String(body.action || body.event || '').trim().toLowerCase();
     const orderId = String(body.orderId || '').trim();
 
     const orderNumber = body.orderNumber ? String(body.orderNumber).trim() : '';
     const businessName = body.businessName ? String(body.businessName).trim() : '';
-    const customerName = body.customerName ? String(body.customerName).trim() : '';
-    const totalAmount = body.totalAmount;
 
+    if (allowedTokens && !businessId) return badRequest('Missing businessId');
     if (!subjectId && !businessId) return badRequest('Missing subjectId or businessId');
     if (!action) return badRequest('Missing action');
     if (!orderId) return badRequest('Missing orderId');
 
-    // Preferred targeting: businessId -> deliver to all merchant devices of that store.
-    // Fallback targeting: subjectId -> deliver to merchant user.
-    const tokensResp = await dynamodb.send(
-      new QueryCommand({
+    const devicePolicy=require('../utils/branch-device-push');
+    let items;
+    if(businessId&&process.env.STAGE==='staging'){
+      const targets=await devicePolicy.merchantOrderTargets(dynamodb,TOKENS_TABLE,businessId);
+      items=targets.items;
+      subjectId=targets.ownerId||'';
+    }else{
+      const tokensResp=await dynamodb.send(new QueryCommand({
         TableName: TOKENS_TABLE,
         IndexName: businessId ? 'BusinessIdIndex' : 'SubjectIdIndex',
         KeyConditionExpression: businessId ? 'businessId = :bid' : 'subjectId = :sid',
         ExpressionAttributeValues: businessId ? { ':bid': businessId } : { ':sid': subjectId }
-      })
-    );
-
-    const items = tokensResp.Items || [];
-    const merchantItems = items.filter((it) => String(it?.app || '').toLowerCase() === 'merchant');
-    const tokens = Array.from(new Set(merchantItems.map((it) => it.token).filter(Boolean)));
+      }));
+      items=tokensResp.Items||[];
+    }
+    const notification = merchantOrderNotice(action, body.status, orderNumber, {
+      itemsCount: body.itemsCount ?? (Array.isArray(body.items) ? body.items.length : undefined),
+    });
+    const collapseId = createHash('sha256').update(JSON.stringify([
+      orderId, action, body.eventId ?? body.cancellationRequestId ?? body.status ?? '',
+    ])).digest('hex');
+    if (!allowedTokens && businessId && subjectId && process.env.STAGE === 'staging' && process.env.MERCHANT_INBOX_TABLE) {
+      const read = async (TableName, Key, ProjectionExpression, ExpressionAttributeNames) =>
+        (await dynamodb.send(new GetCommand({TableName, Key, ConsistentRead:true,
+          ProjectionExpression, ExpressionAttributeNames}))).Item;
+      const [branch, accountLock, branchLock] = await Promise.all([
+        read('WhizzMerchants_Businesses', {businessId},
+          'ownerId,cognitoUserId,#s,deletionRequestId,isDeleted,deletedAt', {'#s':'status'}),
+        read('staging-AccountDeletion', {pk:'ACCOUNT_LIFECYCLE#MERCHANT#'+subjectId,sk:'META'}, 'pk'),
+        read('staging-AccountDeletion', {pk:'BUSINESS_LIFECYCLE#MERCHANT#'+businessId,sk:'META'}, 'pk'),
+      ]);
+      if (branch?.ownerId === subjectId && branch.cognitoUserId === subjectId && branch.status === 'approved' &&
+          !branch.isDeleted && !branch.deletedAt && !branch.deletionRequestId && !accountLock && !branchLock) {
+        await recordNotice(dynamodb, {branch:businessId, owner:subjectId, eventId:'order:'+collapseId,
+          type:'merchant_order', ...notification, data:{action,orderId,orderNumber,
+            cancellationRequestId:body.cancellationRequestId}});
+      }
+    }
+    const merchantItems=[];
+    for(const item of items.filter(it=>String(it?.app||'').toLowerCase()==='merchant')){
+      if(process.env.STAGE==='staging'&&(item.env!=='staging'||item.disabled||item.isDeleted))continue;
+      try{if(await devicePolicy.allowed(dynamodb,item))merchantItems.push(item);}catch(_){/* A device whose live authorization cannot be read receives nothing. */}
+    }
+    const tokens = Array.from(new Set(merchantItems.map((it) => it.branchDeviceId?it.fcmToken:it.token)
+      .filter(token=>token&&(!allowedTokens||allowedTokens.has(token)))));
 
     if (tokens.length === 0) {
       return ok({
@@ -126,9 +131,6 @@ exports.sendMerchantOrder = async (event) => {
       });
     }
 
-    const title = titleForAction(action);
-    const bodyText = bodyForAction({ action, orderNumber: orderNumber || orderId, businessName, customerName, totalAmount });
-
     const data = toStringMap({
       type: 'merchant_order',
       action,
@@ -137,19 +139,15 @@ exports.sendMerchantOrder = async (event) => {
       businessName,
       orderId,
       orderNumber,
+      eventId:body.eventId, status:body.status, cancellationState:body.cancellationState, cancellationVersion:body.cancellationVersion, cancellationRequestId:body.cancellationRequestId, caseId:body.caseId,
       updatedAt: body.updatedAt || new Date().toISOString(),
     });
 
     const messaging = await getMessaging();
 
-    const collapseId = `merchant-order:${orderId}`;
-
     const multicastMessage = {
       tokens,
-      notification: {
-        title,
-        body: bodyText,
-      },
+      notification,
       data,
       android: {
         collapseKey: collapseId,
@@ -173,18 +171,43 @@ exports.sendMerchantOrder = async (event) => {
       }
     };
 
-    const result = await messaging.sendEachForMulticast(multicastMessage);
+    const { readPolicy, soundFile } = require('./notification-sound-policy');
+    const soundPolicy = action === 'new_order' ? await readPolicy(dynamodb) : null;
+    const branchDevicesByToken = new Map(merchantItems
+      .filter(row => row.branchDeviceId)
+      .map(row => [row.fcmToken ?? row.token, row]));
+    const groups = [
+      {tokens: tokens.filter(token => !branchDevicesByToken.has(token)), device: false},
+      {tokens: tokens.filter(token => branchDevicesByToken.has(token)), device: true},
+    ];
+    const result={responses:[],successCount:0,failureCount:0};
+    for(const group of groups){
+      if(!group.tokens.length)continue;
+      const byFile=new Map();
+      for (const token of group.tokens) {
+        const row = branchDevicesByToken.get(token);
+        const file = soundPolicy && group.device
+          ? soundFile(soundPolicy, 'merchantNewOrder', row.soundEnabled !== false, row.soundReady ?? [])
+          : null;
+        const key = file ?? '';
+        if (!byFile.has(key)) byFile.set(key, []);
+        byFile.get(key).push(token);
+      }
+      for(const [file,chosen] of byFile){
+        const base=group.device?devicePolicy.deviceMessage(multicastMessage,chosen):{...multicastMessage,tokens:chosen};
+        if (action === 'new_order') base.data = {...base.data, operationalSound: String(Boolean(file))};
+        const payload=require('../utils/notification-sound-message').applySound(base,file||null,'merchant_orders');
+        const sent=await messaging.sendEachForMulticast(payload);result.responses.push(...sent.responses);result.successCount+=sent.successCount;result.failureCount+=sent.failureCount;
+      }
+    }
 
     const failures = [];
-    result.responses.forEach((r, i) => {
+    result.responses.forEach((r) => {
       if (!r.success) {
         const err = r.error;
         failures.push({
-          token: tokens[i],
           code: err?.code,
-          errorInfoCode: err?.errorInfo?.code,
-          errorInfoMessage: err?.errorInfo?.message,
-          message: err?.message || String(err)
+          errorInfoCode: err?.errorInfo?.code
         });
       }
     });
@@ -203,4 +226,8 @@ exports.sendMerchantOrder = async (event) => {
     console.error('push-merchant-order.sendMerchantOrder error', e);
     return serverError('Failed to send merchant order push', { details: e?.message || String(e) });
   }
-};
+}
+
+exports.sendMerchantOrder = event => sendMerchantOrder(event);
+exports.sendToRegisteredMerchantOrderTokens = (event, tokens) =>
+  sendMerchantOrder(event, new Set(tokens));

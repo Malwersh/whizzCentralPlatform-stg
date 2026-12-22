@@ -1,0 +1,10 @@
+#roles.staff-role-picker { min-width:0; border:1px solid #d6e0ef; border-radius:16px; padding:16px; }
+.staff-role-picker legend { padding-inline:8px; font-weight:700; }
+.staff-role-group + .staff-role-group { margin-block-start:18px; }
+.staff-role-group h3 { margin:0 0 8px; font-size:.95rem; }
+.staff-role-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr)); gap:8px; }
+#roles label.staff-role-card { display:flex !important; align-items:flex-start; gap:10px; margin:0; padding:12px; border:1px solid #d6e0ef; border-radius:10px; background:#fff; cursor:pointer; }
+.staff-role-card:has(input:checked) { border-color:#1a4c93!important; background:#edf4fe!important; }
+.staff-role-card:focus-within { outline:2px solid #1a4c93; outline-offset:2px; }
+#roles .staff-role-card input { flex:none; inline-size:1rem; block-size:1rem; margin:4px 0 0; accent-color:#174887; }
+.staff-role-card small { display:block; margin-block-start:4px; color:#435670; line-height:1.5; }

@@ -1,0 +1,33 @@
+{
+  "accountId": "746727375268",
+  "stack": "wizz-production-admin-session",
+  "changeSet": "arn:aws:cloudformation:us-east-1:746727375268:changeSet/create-1794879025/3fd02d3b-bf89-4249-98a7-4ab4cb43c92b",
+  "status": "DEPLOYED_VERIFIED_DISABLED",
+  "artifactKey": "admin-session/c8e3a02141eefc2611d2a535fa59daf7bad2efd3b7da7c46c4838d2cefddd460.zip",
+  "artifactVersion": "zUnuqXrbUzemLottCPPhorQJ6PHMKBDe",
+  "sha256": "c8e3a02141eefc2611d2a535fa59daf7bad2efd3b7da7c46c4838d2cefddd460",
+  "apiUrl": "https://y6vmu5snh3.execute-api.us-east-1.amazonaws.com/production",
+  "verification": {
+    "functionState": "Active",
+    "activationEnabled": false,
+    "directDisabledStatus": 503,
+    "routes": [
+      {
+        "method": "GET",
+        "path": "/staff/me",
+        "disabledStatus": 503
+      },
+      {
+        "method": "POST",
+        "path": "/staff/enrollment/finish",
+        "disabledStatus": 503
+      }
+    ],
+    "localTestsPassed": 20,
+    "packagedInvalidTokenStatus": 401,
+    "authenticatedCycleTested": false,
+    "usersCreated": false,
+    "testSessionsCopied": false,
+    "financialPermissionsAbsent": true
+  }
+}

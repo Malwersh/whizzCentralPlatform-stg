@@ -1,0 +1,39 @@
+{
+  "accountId": "746727375268",
+  "stack": "wizz-production-driver-review",
+  "changeSet": "arn:aws:cloudformation:us-east-1:746727375268:changeSet/create-1794878325/774d1832-2411-4780-aefe-6112a0da346f",
+  "status": "DEPLOYED_VERIFIED_DISABLED",
+  "artifactKey": "driver-review/29107cd14a7f43460377871776da3ae1303ea0347133730650e0cc4d6af8c167.zip",
+  "artifactVersion": "DJ8vUZ_Tj0nlC5WVk7F1jA3XqWLargZ_",
+  "sha256": "29107cd14a7f43460377871776da3ae1303ea0347133730650e0cc4d6af8c167",
+  "apiUrl": "https://q8do9c7wba.execute-api.us-east-1.amazonaws.com/production",
+  "verification": {
+    "functionState": "Active",
+    "activationEnabled": false,
+    "directDisabledStatus": 503,
+    "routes": [
+      {
+        "method": "GET",
+        "route": "vehicles",
+        "disabledStatus": 503
+      },
+      {
+        "method": "POST",
+        "route": "vehicles",
+        "disabledStatus": 503
+      },
+      {
+        "method": "GET",
+        "route": "documents/view?kind=drivingLicense",
+        "disabledStatus": 503
+      }
+    ],
+    "localTestsPassed": 42,
+    "packagedInvalidTokenStatus": 401,
+    "liveAuthenticatedCycleTested": false,
+    "liveApprovalPerformed": false,
+    "userDataCopied": false,
+    "financialPermissionsAbsent": true,
+    "documentWritePermissionsAbsent": true
+  }
+}

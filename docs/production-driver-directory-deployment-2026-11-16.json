@@ -1,0 +1,71 @@
+{
+  "accountId": "746727375268",
+  "stack": "wizz-production-driver-review",
+  "changeSet": "arn:aws:cloudformation:us-east-1:746727375268:changeSet/directory-read-1794881849/94c4b602-9513-43f1-b302-ba4a57a88804",
+  "status": "DEPLOYED_VERIFIED_READ_ONLY",
+  "artifactKey": "driver-review/d82e49bbe0d6cbdd8fd6ca0b777ac00127b46c8884f9bed674ef8068408ce509.zip",
+  "artifactVersion": "qzIzDazFB94skatMHoCHmB5MPXTmeJ42",
+  "sha256": "d82e49bbe0d6cbdd8fd6ca0b777ac00127b46c8884f9bed674ef8068408ce509",
+  "reviewWritesEnabled": false,
+  "testDataCopied": false,
+  "liveChecks": [
+    {
+      "source": "direct",
+      "method": "GET",
+      "path": "/staff/drivers",
+      "status": 401
+    },
+    {
+      "source": "direct",
+      "method": "GET",
+      "path": "/staff/drivers/11111111-1111-4111-8111-111111111111/vehicles",
+      "status": 401
+    },
+    {
+      "source": "direct",
+      "method": "GET",
+      "path": "/staff/drivers/11111111-1111-4111-8111-111111111111/documents/view?kind=nationalId",
+      "status": 401
+    },
+    {
+      "source": "direct",
+      "method": "POST",
+      "path": "/staff/drivers/11111111-1111-4111-8111-111111111111/vehicles",
+      "status": 503
+    },
+    {
+      "source": "hosted",
+      "method": "GET",
+      "path": "/staff/drivers",
+      "status": 401
+    },
+    {
+      "source": "hosted",
+      "method": "GET",
+      "path": "/staff/drivers/11111111-1111-4111-8111-111111111111/vehicles",
+      "status": 401
+    },
+    {
+      "source": "hosted",
+      "method": "GET",
+      "path": "/staff/drivers/11111111-1111-4111-8111-111111111111/documents/view?kind=nationalId",
+      "status": 401
+    },
+    {
+      "source": "hosted",
+      "method": "POST",
+      "path": "/staff/drivers/11111111-1111-4111-8111-111111111111/vehicles",
+      "status": 503
+    }
+  ],
+  "tests": {
+    "runtime": 19,
+    "reviewInfrastructure": 3,
+    "adminInfrastructure": 15,
+    "bootstrap": 3,
+    "sessionRuntime": 18,
+    "driverBrowser": 8,
+    "loginBrowser": 7
+  },
+  "liveAuthenticatedDriverRead": false
+}

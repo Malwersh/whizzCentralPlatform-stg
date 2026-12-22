@@ -1,0 +1,45 @@
+{
+  "accountId": "746727375268",
+  "stack": "wizz-production-driver-profile",
+  "changeSet": "arn:aws:cloudformation:us-east-1:746727375268:changeSet/create-1794876838/97ca87b4-22ca-4c44-b129-94215d5251eb",
+  "status": "DEPLOYED_VERIFIED_DISABLED",
+  "artifactKey": "driver-profile/880dc512e8ab54a0b9697424c67c782d7e695820b7cb46a2f541890832743755.zip",
+  "artifactVersion": "JCgsiCct9Gsr.NG_oUl3kCP2_IS6DCGY",
+  "sha256": "880dc512e8ab54a0b9697424c67c782d7e695820b7cb46a2f541890832743755",
+  "apiUrl": "https://kq49g7b6wa.execute-api.us-east-1.amazonaws.com/production",
+  "verification": {
+    "functionState": "Active",
+    "activationEnabled": false,
+    "directDisabledStatus": 503,
+    "routes": [
+      {
+        "method": "GET",
+        "path": "/driver/me",
+        "unauthenticatedStatus": 401
+      },
+      {
+        "method": "PUT",
+        "path": "/driver/me",
+        "unauthenticatedStatus": 401
+      },
+      {
+        "method": "GET",
+        "path": "/driver/registration-options",
+        "unauthenticatedStatus": 401
+      },
+      {
+        "method": "GET",
+        "path": "/driver/legal",
+        "unauthenticatedStatus": 401
+      },
+      {
+        "method": "POST",
+        "path": "/driver/documents/upload",
+        "unauthenticatedStatus": 401
+      }
+    ],
+    "localTestsPassed": 17,
+    "liveAuthenticatedCycleTested": false,
+    "userDataCopied": false
+  }
+}

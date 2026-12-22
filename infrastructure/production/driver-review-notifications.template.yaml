@@ -1,0 +1,91 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Production driver review and document renewal notifications
+Parameters:
+  WorkerState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+  ArtifactKey:
+    Type: String
+  DriverStreamArn:
+    Type: String
+    AllowedPattern: '^arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-Drivers/stream/.+$'
+  FirebaseSecretArn:
+    Type: String
+  FirebaseServiceAccountEmail:
+    Type: String
+Conditions:
+  WorkerEnabled: !Equals [!Ref WorkerState, ENABLED]
+Resources:
+  ReviewNotifications:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: wizz-production-driver-review-notifications
+      Handler: index.handler
+      Runtime: nodejs22.x
+      Timeout: 120
+      MemorySize: 512
+      CodeUri:
+        Bucket: wizz-production-artifacts-746727375268-us-east-1
+        Key: !Ref ArtifactKey
+      Environment:
+        Variables:
+          ENVIRONMENT: production
+          DRIVERS_TABLE: wizz-production-Drivers
+          NOTIFICATIONS_TABLE: wizz-production-WalletNotifications
+          FIREBASE_ADMIN_SA_SECRET_ID: !Ref FirebaseSecretArn
+          FIREBASE_PRODUCTION_PROJECT_ID: wizz-business-app
+          FIREBASE_PRODUCTION_SERVICE_ACCOUNT_EMAIL: !Ref FirebaseServiceAccountEmail
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetRecords, dynamodb:GetShardIterator, dynamodb:DescribeStream, dynamodb:ListStreams]
+              Resource: !Ref DriverStreamArn
+            - Effect: Allow
+              Action: dynamodb:Scan
+              Resource: arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-Drivers
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource:
+                - arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-AccountDeletion
+                - arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-PushDeviceTokens
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-WalletNotifications
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['DRIVER_REVIEW#*']
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource:
+                - arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-WalletNotifications/index/PendingDelivery
+                - arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-PushDeviceTokens/index/SubjectIdIndex
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref FirebaseSecretArn
+      Events:
+        DriverChanges:
+          Type: DynamoDB
+          Properties:
+            Stream: !Ref DriverStreamArn
+            StartingPosition: LATEST
+            Enabled: !If [WorkerEnabled, true, false]
+            BatchSize: 10
+            BisectBatchOnFunctionError: true
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["MODIFY"]}'
+        Expiry:
+          Type: Schedule
+          Properties:
+            State: !Ref WorkerState
+            Schedule: cron(0 6 * * ? *)
+            Input: '{"action":"expiry"}'
+        Delivery:
+          Type: Schedule
+          Properties:
+            State: !Ref WorkerState
+            Schedule: rate(1 minute)
+            Input: '{"action":"delivery"}'

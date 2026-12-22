@@ -1,0 +1,25 @@
+{
+  "accountId": "746727375268",
+  "stackStatus": "UPDATE_COMPLETE",
+  "otpEnabled": false,
+  "applications": [
+    {
+      "application": "Customer",
+      "poolId": "us-east-1_rNtNKVsVf",
+      "triggersVerified": true,
+      "publicRegistrationDisabled": true
+    },
+    {
+      "application": "Driver",
+      "poolId": "us-east-1_5sUT54eCB",
+      "triggersVerified": true,
+      "publicRegistrationDisabled": true
+    },
+    {
+      "application": "Merchant",
+      "poolId": "us-east-1_2sKZ4fGbZ",
+      "triggersVerified": true,
+      "publicRegistrationDisabled": true
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SaveFundingConfigurationOnly",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:PutItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-IdempotencyKeys",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": [
+            "CONFIG#FUNDING"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "AppendFundingConfigurationAudit",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:PutItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:746727375268:table/wizz-production-AuditLog"
+    }
+  ]
+}
