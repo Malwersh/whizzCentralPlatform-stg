@@ -5,6 +5,7 @@ const {GetCommand,TransactWriteCommand}=require('@aws-sdk/lib-dynamodb');
 const {hash,exact}=require('./dispatch-followup-core');
 const {allowed}=require('./catalog');
 const {complaintNotification}=require('./customer-complaint-notification');
+const {verifyGoodsReturnClosure}=require('./close-goods-return-complaint');
 const KEY='CUSTOMER_POST_DELIVERY';
 const stagingTables=Object.freeze({
  cases:'staging-Holds',orders:'WizzOrders',sessions:'chat-sessions-staging',
@@ -20,15 +21,15 @@ const get=async(db,t,k)=>(await db.send(new GetCommand({TableName:t,Key:k,Consis
 const decision=row=>row.decisions?.at(-1)??null;
 function publicView(row,policy,now){
  const d=row&&decision(row);
- return {success:true,caseKey:KEY,caseId:row?.caseId??null,orderId:row?.orderId,version:row?.version??0,status:row?.state??'NOT_OPENED',type:row?.type??null,description:row?.description??null,evidence:(row?.evidence??[]).filter(e=>e.source==='CUSTOMER').map(e=>Object.fromEntries(['id','kind','text','attachmentId','sessionId','at'].filter(k=>e[k]!==undefined).map(k=>[k,e[k]]))),customerRequest:row?.customerRequest??null,supportSessionId:row?.supportSessionId??null,createdAt:row?.createdAt??null,responseDueAt:row?.activePhase?.responseDueAt??null,decision:d?{decisionId:d.decisionId,outcome:d.outcome,reason:d.publicReason,remedyAmountIqd:d.remedyAmountIqd,remedyKind:d.remedyAmountIqd?'FUTURE_GOODS_DISCOUNT':'NONE',decidedAt:d.at,acknowledgedAt:row.decisionAcknowledgements?.[d.decisionId]??null}:null,appeal:row?.appeals?.at(-1)?{status:row.appeals.at(-1).status,reason:row.appeals.at(-1).reason,submittedAt:row.appeals.at(-1).at}:null,appealWindowSeconds:(row?.casePolicySnapshot??policy).values.appealSeconds,canAppeal:!!d&&!!row.decisionAcknowledgements?.[d.decisionId]&&!row.appeals?.some(a=>a.decisionId===d.decisionId)&&(!row.decisionAcknowledgements?.[d.decisionId]||now<=Date.parse(row.decisionAcknowledgements[d.decisionId])+(row.casePolicySnapshot.values.appealSeconds*1000)),cashRefundPerformed:false,financialPosting:false};
+ return {success:true,caseKey:KEY,caseId:row?.caseId??null,orderId:row?.orderId,version:row?.version??0,status:row?.state??'NOT_OPENED',type:row?.type??null,description:row?.description??null,evidence:(row?.evidence??[]).filter(e=>e.source==='CUSTOMER').map(e=>Object.fromEntries(['id','kind','text','attachmentId','sessionId','at'].filter(k=>e[k]!==undefined).map(k=>[k,e[k]]))),customerRequest:row?.customerRequest?{text:row.customerRequest.text,at:row.customerRequest.at}:null,supportSessionId:row?.supportSessionId??null,createdAt:row?.createdAt??null,responseDueAt:row?.activePhase?.responseDueAt??null,decision:d?{decisionId:d.decisionId,outcome:d.outcome,reason:d.publicReason,remedyAmountIqd:d.remedyAmountIqd,remedyKind:d.remedyAmountIqd?'FUTURE_GOODS_DISCOUNT':'NONE',decidedAt:d.at,acknowledgedAt:row.decisionAcknowledgements?.[d.decisionId]??null}:null,appeal:row?.appeals?.at(-1)?{status:row.appeals.at(-1).status,reason:row.appeals.at(-1).reason,submittedAt:row.appeals.at(-1).at}:null,appealWindowSeconds:(row?.casePolicySnapshot??policy).values.appealSeconds,canAppeal:!!d&&!!row.decisionAcknowledgements?.[d.decisionId]&&!row.appeals?.some(a=>a.decisionId===d.decisionId)&&(!row.decisionAcknowledgements?.[d.decisionId]||now<=Date.parse(row.decisionAcknowledgements[d.decisionId])+(row.casePolicySnapshot.values.appealSeconds*1000)),cashRefundPerformed:row?.goodsReturnClosure?.receipts?.length>0,financialPosting:false};
 }
-function createCustomerOrderComplaints({db,authenticate,authorizeStaff,policy,index,phase,now=Date.now,verifyVoucher,tables=stagingTables,retainImage=input=>require('./complaint-image-retention').retain(input)}){
+function createCustomerOrderComplaints({db,authenticate,authorizeStaff,policy,index,phase,now=Date.now,verifyVoucher,prepareGoodsReturn,tables=stagingTables,retainImage=input=>require('./complaint-image-retention').retain(input)}){
  async function context(orderId){
   if(!id(orderId))fail('INVALID_COMPLAINT',400);
   const actor=await authenticate(),ok={PK:'ORDER#'+orderId,SK:'META'},order=await get(db,tables.orders,ok);
   if(!order||order.orderId!==orderId||!['delivered','completed'].includes(order.status)||order.isGuestOrder===true||order.deletedAt!=null||order.deletionRequestId!=null||order.isDeleted===true||!id(order.userSub)||!id(order.storeId))fail('COMPLAINT_UNAVAILABLE',404);
   if(actor.kind!=='STAFF'&&(actor.kind!=='CUSTOMER'||actor.subjectId!==order.userSub))fail('COMPLAINT_FORBIDDEN',403);
-  const guards=[exact(tables.orders,ok,order,['orderId','status','userSub','userId','storeId','driverId','orderNumber','deliveredAt','completedAt','updatedAt','isGuestOrder','deletedAt','deletionRequestId','isDeleted'])];
+  const guards=[exact(tables.orders,ok,order,['orderId','status','userSub','userId','storeId','driverId','orderNumber','deliveredAt','completedAt','updatedAt','commercialPricing','items','isGuestOrder','deletedAt','deletionRequestId','isDeleted'])];
   for(const pk of ['ORDER_LIFECYCLE#'+orderId,'ACCOUNT_LIFECYCLE#CUSTOMER#'+order.userSub]){
    const key={pk,sk:'META'};if(await get(db,tables.deletion,key))fail('COMPLAINT_UNAVAILABLE',404);guards.push(exact(tables.deletion,key,null,['pk']));
   }
@@ -43,10 +44,10 @@ function createCustomerOrderComplaints({db,authenticate,authorizeStaff,policy,in
  }
  async function execute(v){
   if(!v||typeof v!=='object'||Array.isArray(v)||!id(v.orderId)||typeof v.action!=='string')fail('INVALID_COMPLAINT',400);
-  const customer=['READ','OPEN','ADD_MESSAGE','ADD_IMAGE','ACK_DECISION','APPEAL'],staff=['READ','CLAIM','RELEASE','ADD_EVIDENCE','REQUEST_INFO','DECIDE','RESOLVE_APPEAL','CLOSE'];
+  const customer=['READ','OPEN','ADD_MESSAGE','ADD_IMAGE','ACK_DECISION','APPEAL'],staff=['READ','CLAIM','RELEASE','ADD_EVIDENCE','REQUEST_INFO','DECIDE','RESOLVE_APPEAL','CLOSE','CLOSE_GOODS_RETURN','PLAN_GOODS_RETURN'];
   const c=await context(v.orderId),isStaff=c.actor.kind==='STAFF';
   if(!(isStaff?staff:customer).includes(v.action))fail('COMPLAINT_FORBIDDEN',403);
-  const common=['orderId','action'],extra={READ:[],OPEN:['type','reason'],ADD_MESSAGE:['reason'],ADD_IMAGE:['attachmentId','reason'],ACK_DECISION:['decisionId'],APPEAL:['decisionId','reason'],CLAIM:['reason'],RELEASE:['reason'],ADD_EVIDENCE:['reportedBy','reference','reason'],REQUEST_INFO:['reason'],DECIDE:['outcome','publicReason','reason','evidenceIds','allocations','remedyAmountIqd'],RESOLVE_APPEAL:['reason','publicReason','outcome','evidenceIds','allocations','remedyAmountIqd'],CLOSE:['reason']}[v.action];
+  const common=['orderId','action'],extra={READ:[],OPEN:['type','reason'],ADD_MESSAGE:['reason'],ADD_IMAGE:['attachmentId','reason'],ACK_DECISION:['decisionId'],APPEAL:['decisionId','reason'],CLAIM:['reason'],RELEASE:['reason'],ADD_EVIDENCE:['reportedBy','reference','reason'],REQUEST_INFO:Object.hasOwn(v,'publicRequest')?['reason','publicRequest']:['reason'],DECIDE:['outcome','publicReason','reason','evidenceIds','allocations','remedyAmountIqd'],RESOLVE_APPEAL:['reason','publicReason','outcome','evidenceIds','allocations','remedyAmountIqd'],CLOSE:['reason'],CLOSE_GOODS_RETURN:['reason','deniedLines'],PLAN_GOODS_RETURN:['reason','lines','returnMethod','evidenceIds']}[v.action];
   if(!extra||Object.keys(v).sort().join(',')!==[...common,...(v.action==='READ'?[]:['expectedVersion','requestId']),...extra].sort().join(','))fail('INVALID_COMPLAINT',400);
   if(v.action==='READ')return {...publicView(c.row,c.p.snapshot,now()),orderId:v.orderId,...(!c.row?{claimWindowSeconds:c.p.snapshot.values.postDeliveryClaimSeconds,canOpen:claimTime(c.order,c.p.snapshot,now()),safetyReportAllowed:true}:{}),...(isStaff?{case:c.row,orderNumber:c.order.orderNumber??null}:{} )};
   if(!uuid(v.requestId)||!Number.isSafeInteger(v.expectedVersion)||v.expectedVersion<0||v.action!=='ACK_DECISION'&&!text(v.reason))fail('INVALID_COMPLAINT',400);
@@ -100,8 +101,31 @@ function createCustomerOrderComplaints({db,authenticate,authorizeStaff,policy,in
     }
     data.evidence.push(evidence);if(data.state==='WAITING_CUSTOMER')data.state='IN_REVIEW';
    }else if(v.action==='REQUEST_INFO'){
-    if(data.state==='APPEAL_REVIEW')fail('COMPLAINT_APPEAL_REVIEW_REQUIRED');data.state='WAITING_CUSTOMER';data.customerRequest={text:v.reason.trim(),at};
+    if(data.state==='APPEAL_REVIEW')fail('COMPLAINT_APPEAL_REVIEW_REQUIRED');
+    if(Object.hasOwn(v,'publicRequest')&&!text(v.publicRequest))fail('INVALID_COMPLAINT',400);
+    data.state='WAITING_CUSTOMER';
+    data.customerRequest={
+     text:v.publicRequest?.trim()??'يرجى إضافة تفاصيل عن المشكلة في صفحة الشكوى.',
+     internalReason:v.reason.trim(),at,
+    };
+   }else if(v.action==='PLAN_GOODS_RETURN'){
+    if(!prepareGoodsReturn||data.goodsReturn||!['IN_REVIEW','WAITING_CUSTOMER'].includes(data.state)||decision(data))fail('COMPLAINT_GOODS_RETURN_UNAVAILABLE');
+    if(!Array.isArray(v.evidenceIds)||!v.evidenceIds.length||v.evidenceIds.length>30||
+       new Set(v.evidenceIds).size!==v.evidenceIds.length||
+       v.evidenceIds.some(id=>!data.evidence.some(e=>e.id===id)))fail('COMPLAINT_EVIDENCE_REQUIRED');
+    const access=await authorizeStaff(c.actor,c.order,'FINANCIAL',0);
+    if(!access.employee?.roles?.includes('platform_manager'))fail('COMPLAINT_FORBIDDEN',403);
+    guards.push(access.guard);
+    const voucher=await verifyVoucher(c.order,data);
+    if(voucher.link)fail('COMPLAINT_REMEDY_ALREADY_RECORDED');
+    guards.push(...voucher.guards);
+    const {plan,operations}=prepareGoodsReturn(c.order,data,v,at);
+    ops.push(...operations);
+    data.goodsReturn={planRequestId:plan.planRequestId,method:plan.method,evidenceIds:v.evidenceIds,
+     approvedBy:c.actor.subjectId,approvedAt:at,reason:v.reason.trim()};
    }else if(['DECIDE','RESOLVE_APPEAL'].includes(v.action)){
+    if(data.goodsReturn)fail('COMPLAINT_GOODS_RETURN_IN_REVIEW');
+
     const appeal=data.appeals.at(-1);
     if(v.action==='RESOLVE_APPEAL'?appeal?.status!=='OPEN':data.state==='APPEAL_REVIEW')fail('COMPLAINT_APPEAL_REVIEW_REQUIRED');
     if(!['ACCEPTED','REJECTED','UNDETERMINED'].includes(v.outcome)||!text(v.publicReason)||!Array.isArray(v.evidenceIds)||!v.evidenceIds.length||v.evidenceIds.length>30||new Set(v.evidenceIds).size!==v.evidenceIds.length||!Number.isSafeInteger(v.remedyAmountIqd)||v.remedyAmountIqd<0||v.remedyAmountIqd>Math.floor(Number.MAX_SAFE_INTEGER/1000)||v.outcome!=='ACCEPTED'&&v.remedyAmountIqd!==0)fail('INVALID_COMPLAINT',400);
@@ -115,6 +139,22 @@ function createCustomerOrderComplaints({db,authenticate,authorizeStaff,policy,in
     data.decisions.push({decisionId:v.requestId,outcome:v.outcome,publicReason:v.publicReason.trim(),internalReason:v.reason.trim(),evidenceIds:v.evidenceIds,allocations:v.allocations,remedyAmountIqd:v.remedyAmountIqd,actorId:c.actor.subjectId,at,noAutomaticCharge:true});
     if(v.action==='RESOLVE_APPEAL'){appeal.status='RESOLVED';appeal.resolvedAt=at;appeal.resolutionDecisionId=v.requestId;}
     data.state=v.remedyAmountIqd&&!link.link?'REMEDY_PENDING':'DECIDED';data.exceptionResolution.responsibility=v.allocations.length===1?v.allocations[0].party:v.allocations.length?'SHARED':'UNDETERMINED';
+   }else if(v.action==='CLOSE_GOODS_RETURN'){
+    if(!data.goodsReturn||decision(data)||data.state==='APPEAL_REVIEW'||
+       data.appeals.some(appeal=>appeal.status==='OPEN'))fail('COMPLAINT_DECISION_REQUIRED');
+    const access=await authorizeStaff(c.actor,c.order,'FINANCIAL',0);
+    if(!access.employee?.roles?.includes('platform_manager'))fail('COMPLAINT_FORBIDDEN',403);
+    guards.push(access.guard);
+    const proof=await verifyGoodsReturnClosure({
+     get:(table,key)=>get(db,table,key),order:c.order,complaint:data,deniedLines:v.deniedLines,
+    });
+    const voucher=await verifyVoucher(c.order,data);
+    if(voucher.link)fail('COMPLAINT_REMEDY_ALREADY_RECORDED');
+    guards.push(...proof.guards,...voucher.guards);
+    ops.push(...proof.writes);
+    data.goodsReturnClosure={planVersion:proof.planVersion,receipts:proof.receipts,
+     deniedLines:proof.deniedLines,nonCashReturns:proof.nonCashReturns,actorId:c.actor.subjectId,at,reason:v.reason.trim()};
+    data.state='CLOSED';data.closedAt=at;data.closedBy=c.actor.subjectId;data.exceptionResolution.status='RESOLVED';
    }else if(v.action==='CLOSE'){
     const d=decision(data);if(!d||data.state==='APPEAL_REVIEW'||data.appeals.some(a=>a.status==='OPEN'))fail('COMPLAINT_DECISION_REQUIRED');
     const remedy=await verifyVoucher(c.order,data);guards.push(...remedy.guards);
@@ -135,5 +175,5 @@ function createCustomerOrderComplaints({db,authenticate,authorizeStaff,policy,in
  return {execute};
 }
 function claimTime(order,policy,now){const t=Date.parse(order.deliveredAt??order.completedAt);return Number.isFinite(t)&&t<=now+30000&&now<=t+policy.values.postDeliveryClaimSeconds*1000;}
-function dedup(ops){const seen=new Map(),result=[];for(const op of ops){const q=op.ConditionCheck??op.Put??op.Update,k=q.TableName+'|'+JSON.stringify(q.Key??Object.fromEntries(Object.entries(q.Item).filter(([k])=>['pk','sk','orderId','SK','PK','sessionId','userId','operationId'].includes(k))));if(op.ConditionCheck&&seen.has(k)){if(JSON.stringify(op)!==JSON.stringify(seen.get(k)))fail('COMPLAINT_AUTHORITY_CHANGED');continue;}seen.set(k,op);result.push(op);}return result;}
+function dedup(ops){const seen=new Map(),result=[];for(const op of ops){const q=op.ConditionCheck??op.Put??op.Update??op.Delete,k=q.TableName+'|'+JSON.stringify(q.Key??Object.fromEntries(Object.entries(q.Item).filter(([k])=>['pk','sk','orderId','SK','PK','sessionId','userId','operationId'].includes(k))));if(op.ConditionCheck&&seen.has(k)){if(JSON.stringify(op)!==JSON.stringify(seen.get(k)))fail('COMPLAINT_AUTHORITY_CHANGED');continue;}seen.set(k,op);result.push(op);}return result;}
 module.exports={KEY,TYPES,createCustomerOrderComplaints,publicView,claimTime};

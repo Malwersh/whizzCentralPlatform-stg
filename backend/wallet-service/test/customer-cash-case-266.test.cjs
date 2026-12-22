@@ -242,3 +242,47 @@ test('production cash review uses only production bindings for reporting, refund
  assert.equal(x.order().cashReturnClearance.refundedIqd,amountIqd);
  assert.equal(x.f.get('staging-Holds',{orderId:'order1',sk:'DRIVER_CASH_REFUND#'+refundId}).amountIqd,amountIqd);
 });
+
+test('pinned delivered goods cannot be reserved or paid through generic company cash refunds', async () => {
+ const x = await fixture();
+ await x.complete();
+ await x.report('CUSTOMER', 11950);
+ const source = {amountIqd: 2000, sourceKind: 'COMPANY_CASHBOX', cashboxCode: 'CASH-NJF-01'};
+ const previouslyApproved = randomUUID();
+ await x.act('STAFF', 'APPROVE_CUSTOMER_REFUND', {...source, refundId: previouslyApproved});
+ // A persisted approval would still have to pass the execution guard.
+ x.order().commercialPricing = {...x.order().commercialPricing, goodsDiscountAllocation: null};
+ const competing = await Promise.allSettled([randomUUID(), randomUUID()].map(refundId =>
+  x.act('STAFF', 'APPROVE_CUSTOMER_REFUND', {...source, refundId})));
+ for (const attempt of competing) {
+  assert.equal(attempt.status, 'rejected');
+  assert.match(attempt.reason.message, /REFUND_GOODS_RECEIPT_REQUIRED/);
+ }
+ await assert.rejects(x.act('STAFF', 'EXECUTE_CUSTOMER_REFUND', {
+  refundId: previouslyApproved, confirmPhysicalExecution: true, reference: 'تسليم نقدي من الصندوق',
+ }), /REFUND_GOODS_RECEIPT_REQUIRED/);
+ assert.equal(x.f.get('staging-MerchantPlatform', {pk:'MERCHANT_CASHBOX#CASH-NJF-01', sk:'BALANCE'}).balanceIqd, 20000);
+ assert.equal([...x.f.rows.values()].filter(row => row.category === 'CUSTOMER_REFUND').length, 0);
+ assert.equal(x.row().refunds.refunds.length, 1);
+});
+
+test('a delivered pinned order can reconcile historic cash and refund a separately verified overpayment', async () => {
+ const x = await fixture();
+ await x.complete();
+ await x.verify(12950);
+ const refundId = randomUUID();
+ await x.act('STAFF', 'APPROVE_CUSTOMER_REFUND', {
+  refundId, amountIqd: 1000, sourceKind: 'DRIVER_UNSETTLED', cashboxCode: null,
+ });
+ const execution = {
+  refundId, confirmPhysicalExecution: true, reference: 'رد زيادة التحصيل المثبتة',
+ };
+ x.order().commercialPricing = {...x.order().commercialPricing, goodsDiscountAllocation: {}};
+ await x.act('DRIVER', 'EXECUTE_CUSTOMER_REFUND', execution);
+ await x.act('CUSTOMER', 'ACKNOWLEDGE_CUSTOMER_REFUND', {refundId, confirmFullReceipt: true});
+ await x.act('STAFF', 'RECONCILE_CUSTOMER_REFUND', {refundId, reference: 'مطابقة زيادة التحصيل والقيد'});
+ assert.equal(x.row().refunds.refunds[0].status, 'RECONCILED');
+ await assert.rejects(x.act('STAFF', 'APPROVE_CUSTOMER_REFUND', {
+  refundId: randomUUID(), amountIqd: 1, sourceKind: 'DRIVER_UNSETTLED', cashboxCode: null,
+ }), /REFUND_SOURCE_NOT_ELIGIBLE|REFUND_EXCEEDS_COLLECTED/);
+});

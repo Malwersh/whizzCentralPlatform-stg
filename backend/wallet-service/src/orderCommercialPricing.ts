@@ -68,8 +68,10 @@ function charge(value: unknown, bases: Record<string, Money>) {
  */
 export function calculateOrderCommercialPricing(value: unknown) {
   try {
+    const hasGift = !!value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'merchantGift');
     const r = row(value, ['schemaVersion', 'at', 'branchId', 'merchantId', 'goodsGross', 'agreement', 'goodsDiscounts',
-      'paymentMethod', 'customerDeliveryFee', 'driverTip', 'merchantOtherCharges', 'platformOtherCharges', 'thirdPartyOtherCharges']);
+      'paymentMethod', 'customerDeliveryFee', 'driverTip', 'merchantOtherCharges', 'platformOtherCharges', 'thirdPartyOtherCharges',
+      ...(hasGift ? ['merchantGift'] : [])]);
     if (r.schemaVersion !== 1 || Buffer.byteLength(JSON.stringify(r)) > 100000) return fail();
     const at = time(r.at), branchId = id(r.branchId), merchantId = id(r.merchantId), goodsGross = amount(r.goodsGross);
     const a = row(r.agreement, ['id', 'version', 'status', 'merchantId', 'branchId', 'effectiveFrom', 'effectiveTo', 'acceptedAt', 'approvedAt', 'commission', 'serviceFee']);
@@ -93,7 +95,16 @@ export function calculateOrderCommercialPricing(value: unknown) {
     const afterMerchant = subtractMoney(goodsGross, merchantGoodsDiscount), customerGoods = subtractMoney(afterMerchant, platformGoodsDiscount);
     if (afterMerchant.minorAmount < 0 || customerGoods.minorAmount < 0) return fail('DISCOUNT_FUNDING_MISMATCH');
     // These bases never include tip, delivery, other charges or another charge (no recursive fee).
-    const bases = { GOODS_GROSS: goodsGross, AFTER_MERCHANT_DISCOUNT: afterMerchant, CUSTOMER_GOODS_PAYMENT: customerGoods };
+    let chargeableGoodsGross = goodsGross;
+    if (hasGift) {
+      const gift = row(r.merchantGift, ['discountId', 'reference']);
+      const reference = amount(gift.reference);
+      const discount = discounts.find(entry => entry.id === gift.discountId);
+      if (!discount || reference.minorAmount <= 0 || discount.platformShare.minorAmount !== 0 ||
+          discount.merchantShare.minorAmount !== reference.minorAmount) return fail('DISCOUNT_FUNDING_MISMATCH');
+      chargeableGoodsGross = subtractMoney(goodsGross, reference);
+    }
+    const bases = { GOODS_GROSS: chargeableGoodsGross, AFTER_MERCHANT_DISCOUNT: afterMerchant, CUSTOMER_GOODS_PAYMENT: customerGoods };
     const commission = charge(a.commission, bases), serviceFee = charge(a.serviceFee, bases);
     const allocationInput = { allocationSchemaVersion: 1 as const, paymentMethod: r.paymentMethod,
       goodsGross, merchantGoodsDiscount, platformGoodsDiscount, merchantCommission: commission.amount,

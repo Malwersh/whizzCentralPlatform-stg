@@ -1,5 +1,4 @@
 const {createStagingDeliveryQuotes}=require('../../dist/deliveryQuote');
-const {TransactWriteCommand}=require('@aws-sdk/lib-dynamodb');
 const {createStagingDeliveryRouting}=require('../../dist/regionCoverage');
 const {parseIqd:m}=require('../../dist/money');
 const {checkoutTables}=require('../../dist/checkoutTables');
@@ -27,6 +26,7 @@ function fixture(){
   ConditionExpression:'attribute_exists(userId) AND cognitoSub = :sub AND isActive = :yes AND attribute_not_exists(deletionRequestId)',ExpressionAttributeValues:{':sub':c.subjectId,':yes':true}}}};};
  function value(row,path,names={}){for(const p of path.split('.')){if(row==null)return undefined;row=row[names[p]??p];}return row;}
  function matches(check,row){
+  if(!check.ConditionExpression)return true;
   function split(expression,word){let depth=0;for(let i=0;i<expression.length;i++){if(expression[i]==='(')depth++;if(expression[i]===')')depth--;if(depth===0&&expression.slice(i,i+word.length)===word)return [expression.slice(0,i),expression.slice(i+word.length)];}return null;}
   function evaluate(expression){
    let clause=expression.trim(),parts=split(clause,' AND ');if(parts)return parts.every(evaluate);
@@ -34,7 +34,7 @@ function fixture(){
    if(clause.startsWith('(')&&clause.endsWith(')'))return evaluate(clause.slice(1,-1));
    let m=/^attribute_(not_)?exists\(([^)]+)\)$/.exec(clause);
    if(m)return (value(row,m[2],check.ExpressionAttributeNames)!==undefined)!==!!m[1];
-   m=/^([A-Za-z0-9_#.]+)\s*(<=|>=|=|>|<)\s*(:[A-Za-z0-9]+)$/.exec(clause);if(!m)throw Error('unsupported expression '+clause);
+   m=/^([A-Za-z0-9_#.]+)\s*(<=|>=|=|>|<)\s*(:[A-Za-z0-9_]+)$/.exec(clause);if(!m)throw Error('unsupported expression '+clause);
    const left=value(row,m[1],check.ExpressionAttributeNames),right=check.ExpressionAttributeValues[m[3]];
    return m[2]==='='?JSON.stringify(left)===JSON.stringify(right):m[2]==='>'?left>right:m[2]==='<'?left<right:m[2]==='<='?left<=right:left>=right;
   }
@@ -55,11 +55,11 @@ function fixture(){
   default:if(state.extraLookup)return state.extraLookup(table,key);throw Error('unexpected table '+table);
  }}
  state.lookup=lookup;
- const db={send:async cmd=>{ if(cmd instanceof TransactWriteCommand){
+ const db={send:async cmd=>{ if(cmd.constructor.name==='TransactWriteCommand'){
   state.beforeTransaction(cmd.input);state.transactions.push(cmd.input);
   for(const action of cmd.input.TransactItems){
    const op=action.ConditionCheck??action.Put??action.Update;
-   if(op&&!matches(op,lookup(op.TableName,op.Key??(op.Item.PK?{PK:op.Item.PK,SK:op.Item.SK}:op.Item.operationId?{operationId:op.Item.operationId}:{pk:op.Item.pk,sk:op.Item.sk}))))throw Object.assign(Error('conditional'),{name:'TransactionCanceledException'});
+   if(op&&!matches(op,lookup(op.TableName,op.Key??(state.extraKey?.(op.TableName,op.Item)??(op.Item.PK?{PK:op.Item.PK,SK:op.Item.SK}:op.Item.operationId?{operationId:op.Item.operationId}:{pk:op.Item.pk,sk:op.Item.sk})))))throw Object.assign(Error('conditional'),{name:'TransactionCanceledException'});
   }
   for(const a of cmd.input.TransactItems){
    if(a.Put&&state.extraPut?.(a.Put))continue;

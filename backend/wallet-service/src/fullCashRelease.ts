@@ -4,6 +4,7 @@ import {strongGet,exactCheck,equal,updateChecked} from './driverFinancialTransac
 import {toWholeIqdExact} from './money';
 import {quoteHash} from './deliveryQuoteRecord';
 import {createStagingDeliveryCampaignBudget} from './deliveryCampaignBudget';
+import {resolveGoodsCampaignBudget} from './goodsCampaignBudget';
 import { financialOrderTables } from './walletBindings';
 type Row=Record<string,any>;
 const fail=():never=>{throw Error('FULL_CASH_RELEASE_CONFLICT');};
@@ -37,6 +38,8 @@ export async function prepareFullCashRelease(db:Pick<DynamoDBDocumentClient,'sen
  }
  const key={orderId,sk:'FULL_CASH_FUNDING_COMMITMENT'},budget=await strongGet(db,tables.holds,key),funding=order.financialSnapshot.deliveryFunding;
  if(!budget||budget.status!=='COMMITTED'||budget.kind!=='FULL_CASH_FUNDING_COMMITMENT'||budget.snapshotDigest!==order.financialSnapshot.digest||!equal(budget.deliveryFunding,funding)||!equal(budget.platformGoodsFunding,offer.allocation.platformGoodsDiscountFunding))return fail();
+ if(terminal)operations.push(...await resolveGoodsCampaignBudget(db,budget.campaignBudget,
+  order.commercialPricing?.funding?.campaignBudget,order.storeId,'RELEASE',at,undefined,{orderId}));
  operations.push(terminal?set(exactCheck(tables.holds,key,budget),{status:'RELEASED',operationId,releasedAt:at}):exactCheck(tables.holds,key,budget));
  if(terminal&&funding){const campaign=await createStagingDeliveryCampaignBudget({db}).settle({orderId,outcome:'RELEASED',expectedFunding:funding});if(campaign.replayed)return fail();operations.push(...campaign.operations);}
  if(terminal&&order.platformBenefitReceipt?.target==='GOODS'){const benefit=await settlePlatformBenefit(db,{orderId,target:'GOODS',outcome:'RELEASED',keepUse:order.status!=='pending'||['confirmedAt','merchantAcceptedAt','acceptedAt','financialAcceptance'].some(k=>order[k]!=null)});if(benefit.replayed)return fail();operations.push(...benefit.operations);}

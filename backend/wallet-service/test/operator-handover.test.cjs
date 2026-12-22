@@ -89,6 +89,12 @@ test('exception authority rejects wrong roles, missing grants, foreign branches 
  },adapter);
  assert.equal((await run('confirm_return')).actor.subjectId,'staff1');
  assert.equal((await run('confirm_return')).guards.length,2);
+ await assert.rejects(run('record_post_delivery_receipt'),/FORBIDDEN/);
+ permissions=['orders.post_delivery_return_receipt'];
+ assert.equal((await run('record_post_delivery_receipt')).actor.deviceId,'device1');
+ await assert.rejects(run('record_post_delivery_receipt','other'),/FORBIDDEN/);
+ await assert.rejects(run('confirm_return'),/FORBIDDEN/);
+ permissions=['orders.return_receipt'];
  await assert.rejects(run('consent_return'),/FORBIDDEN/);
  await assert.rejects(run('confirm_return','other'),/FORBIDDEN/);
  permissions=['orders.cancel_after_acceptance','orders.return_readiness'];

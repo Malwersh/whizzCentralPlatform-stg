@@ -16,7 +16,7 @@ function validate(raw){
 function classify(row){return row.fundingPolicyId?'shared':row.businessId?'merchant':'platform';}
 function kind(row){return row.type==='freeDelivery'?'delivery':['specificItems','specificCategories'].includes(row.applicability)?'items':'order';}
 async function validateRefs(ctx,templates){
- const refs=new Map();for(const t of templates)for(const s of t.sections)if(s.source==='offers'&&s.offerSlot?.mode==='manual')for(const ref of s.offerSlot.refs){const key=ref.source+':'+ref.id;if(!refs.has(key))refs.set(key,(await ctx.db.send(new GetCommand({TableName:ref.source==='merchant'?(ctx.homeTables?.merchantDiscounts??'WhizzMerchants_Discounts'):(ctx.homeTables?.platformDiscounts??'WizzCentral_Platform_Discounts'),Key:{discountId:ref.id},ConsistentRead:true}))).Item);const row=refs.get(key);if(!row||row.isDeleted||row.deletedAt||(ref.source==='benefit')!==!!row.benefit)throw fail('Selected offer is unavailable.');const targets=[row.benefit?.branchIds,row.targetRestaurants,row.allowedBusinessIds,row.businessIds,row.businessId?[row.businessId]:[]].find(v=>Array.isArray(v)&&v.length)||[];if(t.target.branchIds.length&&targets.length&&!t.target.branchIds.some(id=>targets.includes(id)))throw fail('Offer does not belong to template branches.');}
+ const refs=new Map();for(const t of templates)for(const s of t.sections)if(s.source==='offers'&&s.offerSlot?.mode==='manual')for(const ref of s.offerSlot.refs){const key=ref.source+':'+ref.id;if(!refs.has(key))refs.set(key,(await ctx.db.send(new GetCommand({TableName:ref.source==='merchant'?(ctx.homeTables?.merchantDiscounts??'WhizzMerchants_Discounts'):(ctx.homeTables?.platformDiscounts??'WizzCentral_Platform_Discounts'),Key:{discountId:ref.id},ConsistentRead:true}))).Item);const row=refs.get(key);if(!row||row.isDeleted||row.deletedAt||row.privateCode!=null||(ref.source==='benefit')!==!!row.benefit)throw fail('Selected offer is unavailable.');const targets=[row.benefit?.branchIds,row.targetRestaurants,row.allowedBusinessIds,row.businessIds,row.businessId?[row.businessId]:[]].find(v=>Array.isArray(v)&&v.length)||[];if(t.target.branchIds.length&&targets.length&&!t.target.branchIds.some(id=>targets.includes(id)))throw fail('Offer does not belong to template branches.');}
 }
 const cache=new WeakMap();
 async function rows(ctx){let value=cache.get(ctx.db);if(!value||value.until<=Date.now()){
@@ -26,7 +26,7 @@ async function feed(ctx,scope,branch,slots=[defaults()]){
  if(!scope.offerLive||!scope.eligibility||!scope.offerInfo)return [];
  const specs=slots.map(validate),candidates=await rows(ctx),out=[];let customer;
  for(const {row,source}of candidates){
-  if(row.benefit||row.isDeleted||row.deletedAt||source==='merchant'&&row.businessId!==branch||!scope.offerLive(row))continue;
+  if(row.benefit||row.privateCode!=null||row.isDeleted||row.deletedAt||source==='merchant'&&row.businessId!==branch||!scope.offerLive(row))continue;
   if(!specs.some(s=>s.sources.includes(classify(row))&&s.kinds.includes(kind(row))&&(s.mode==='automatic'||s.refs.some(r=>r.source===source&&r.id===row.discountId))))continue;
   // A platform campaign must have a supported redemption destination.
   if(source==='platform'&&!row.code)continue;

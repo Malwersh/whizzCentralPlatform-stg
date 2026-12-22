@@ -112,7 +112,8 @@ export function createCustomerCancellation(options:{db:Pick<DynamoDBDocumentClie
    const k={orderId:v.orderId,sk:'CUSTOMER_CANCELLATION'},prior=await strongGet(db,T.holds,k),digest=quoteHash({...v,actorId:c.actor.subjectId});
    if(prior){if(prior.actorId!==c.actor.subjectId)return fail('FORBIDDEN');if(prior.idempotencyKey===v.idempotencyKey&&prior.requestDigest!==digest)return fail();return {...view(prior),replayed:true};}
    beforePickup(c.o);
-   if(c.actor.kind==='CUSTOMER'&&(!['pending','confirmed'].includes(c.o.status)||preparationFields.some(key=>c.o[key]!=null)))return fail('CANCELLATION_PREPARATION_REVIEW_REQUIRED');
+   // Pre-pickup review is a request only. The immediate cancellation path
+   // and merchant confirmation still require no preparation or assignment.
    const casePolicy=await readExceptionCasePolicy(db);const at=new Date(now()).toISOString(),requestId='CAN:'+quoteHash({orderId:v.orderId,actorId:c.actor.subjectId}).slice(0,48);
    const row={...k,casePolicySnapshot:casePolicy.snapshot,activePhase:casePhase(casePolicy.snapshot,'CUSTODY',at),schemaVersion:1,kind:'CUSTOMER_CANCELLATION',version:1,requestId,caseId:'OEX:'+quoteHash({requestId}).slice(0,48),idempotencyKey:v.idempotencyKey,requestDigest:digest,actorId:c.actor.subjectId,actorKind:c.actor.kind,reason:v.reason.trim(),policyVersion:c.policy.version,policyDigest:c.policy.digest,state:'REQUESTED',orderStatusAtRequest:c.o.status,preparationAtRequest:c.o.preparationStartedAt??c.o.preparingAt??null,createdAt:at,responsibility:'UNDETERMINED',customerFee:0,merchantCompensation:{status:'REVIEW'},driverFare:{status:'REVIEW'},returnExtraFee:0};
    try{

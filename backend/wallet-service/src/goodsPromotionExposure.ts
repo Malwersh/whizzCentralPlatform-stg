@@ -17,7 +17,13 @@ export function prepareGoodsPromotionExposure(campaign:Row,source:string,amount:
  const limit=typeof raw==='string'&&/^\d+$/.test(raw)?Number(raw):raw;
  if(!Number.isSafeInteger(limit)||limit<1)return fail();
  const type=String(campaign.type??campaign.discountType??'').toLowerCase();
- const capValue=['fixedamount','fixed_amount','fixed'].includes(type)?campaign.value??campaign.discountValue:campaign.maxDiscountAmount??campaign.maxDiscount;
+ const unit=campaign.unitDiscount;
+ if(unit!=null&&(source!=='MERCHANT'||type!=='fixedamount'||campaign.calculationMode!=='perItem'||
+  unit.version!==1||!Number.isSafeInteger(unit.maxUnits)||unit.maxUnits<1||unit.maxUnits>10000||
+  !Number.isSafeInteger(campaign.maxDiscountAmount)||campaign.maxDiscountAmount<250||
+  campaign.maxDiscountAmount>1_000_000_000))return fail();
+ const capValue=unit!=null?campaign.maxDiscountAmount:
+  ['fixedamount','fixed_amount','fixed'].includes(type)?campaign.value??campaign.discountValue:campaign.maxDiscountAmount??campaign.maxDiscount;
  let cap;try{cap=parseIqd(String(capValue));toWholeIqdExact(cap);}catch{return fail();}
  const total=BigInt(cap.minorAmount)*BigInt(limit);
  if(cap.minorAmount<=0||actual.minorAmount>cap.minorAmount||total>BigInt(Number.MAX_SAFE_INTEGER))return fail();

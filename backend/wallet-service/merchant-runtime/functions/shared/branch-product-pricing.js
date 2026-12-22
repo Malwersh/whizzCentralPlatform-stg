@@ -22,7 +22,11 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var orderGoodsPricing_exports = {};
 __export(orderGoodsPricing_exports, {
   OrderGoodsPricingError: () => OrderGoodsPricingError,
-  createStagingOrderGoodsPricing: () => createStagingOrderGoodsPricing
+  createStagingOrderGoodsPricing: () => createStagingOrderGoodsPricing,
+  mealBundleExposure: () => mealBundleExposure,
+  mealBundleTerms: () => mealBundleTerms,
+  planCappedUnitDiscount: () => planCappedUnitDiscount,
+  planMealBundle: () => planMealBundle
 });
 module.exports = __toCommonJS(orderGoodsPricing_exports);
 var import_lib_dynamodb = require("@aws-sdk/lib-dynamodb");
@@ -197,6 +201,128 @@ function readBranchOptionSelection(value) {
 }
 
 // backend/wallet-service/src/orderGoodsPricing.ts
+function planCappedUnitDiscount(priced, offer) {
+  const invalid2 = () => {
+    throw Object.assign(Error("OFFER_UNIT_DISCOUNT_UNAVAILABLE"), { statusCode: 409 });
+  };
+  const settings = offer.unitDiscount;
+  const cap = offer.maxDiscountAmount;
+  if (!settings || Object.keys(settings).sort().join(",") !== "maxUnits,version" || settings.version !== 1 || !Number.isSafeInteger(settings.maxUnits) || settings.maxUnits < 1 || settings.maxUnits > 1e4 || offer.type !== "fixedAmount" || offer.calculationMode !== "perItem" || offer.applicability !== "specificItems" || !Array.isArray(offer.applicable_item_ids) || !Number.isSafeInteger(offer.value) || offer.value < 1 || offer.value > 1e9 || !Number.isSafeInteger(cap) || cap < 1 || cap > 1e9) return invalid2();
+  const eligible = new Set(offer.applicable_item_ids);
+  const candidates = priced.lines.filter((line) => eligible.has(line.productId)).map((line) => {
+    const base = line.unitPrice.minorAmount - (line.optionPrices ?? []).reduce((total, option) => total + option.unitChargeMinor, 0);
+    return {
+      lineId: line.lineId ?? line.productId,
+      quantity: line.quantity,
+      unitWeightMinor: Math.floor(Math.min(base, offer.value * 1e3) / 25e4) * 25e4
+    };
+  }).filter((line) => line.unitWeightMinor > 0);
+  candidates.sort((a, b) => b.unitWeightMinor - a.unitWeightMinor || (a.lineId < b.lineId ? -1 : a.lineId > b.lineId ? 1 : 0));
+  let remaining = settings.maxUnits;
+  let saving = 0n;
+  const weights = [];
+  for (const candidate of candidates) {
+    const quantity = Math.min(candidate.quantity, remaining);
+    if (quantity === 0) break;
+    remaining -= quantity;
+    saving += BigInt(candidate.unitWeightMinor) * BigInt(quantity);
+    weights.push({
+      lineId: candidate.lineId,
+      unitWeightMinor: candidate.unitWeightMinor,
+      eligibleUnits: { firstUnit: 1, quantity }
+    });
+  }
+  const roundedCap = BigInt(Math.floor(cap / 250) * 25e4);
+  return { amount: Number(saving < roundedCap ? saving : roundedCap), weights };
+}
+function invalidMealBundle() {
+  throw Object.assign(Error("OFFER_MEAL_BUNDLE_UNAVAILABLE"), { statusCode: 409 });
+}
+var compareProducts = (a, b) => a.productId < b.productId ? -1 : a.productId > b.productId ? 1 : 0;
+function mealBundleTerms(terms) {
+  if (!terms || typeof terms !== "object" || Array.isArray(terms)) return invalidMealBundle();
+  const { version, priceIqd, components } = terms;
+  if (Object.keys(terms).sort().join(",") !== "components,priceIqd,version" || version !== 1 || !Number.isSafeInteger(priceIqd) || priceIqd < 1 || priceIqd > 1e9 || !Array.isArray(components) || components.length < 2 || components.length > 12) return invalidMealBundle();
+  const used = /* @__PURE__ */ new Set();
+  function addProduct(productId) {
+    if (!quoteEntityIdValid(productId) || used.has(productId) || used.size >= 24) return invalidMealBundle();
+    used.add(productId);
+    return productId;
+  }
+  const normalized = components.map((component) => {
+    const keys = component && Object.keys(component).sort().join(",");
+    if (!component || !["productId,quantity", "alternatives,productId,quantity"].includes(keys) || !Number.isSafeInteger(component.quantity) || component.quantity < 1 || component.quantity > 100) return invalidMealBundle();
+    const productId = addProduct(component.productId);
+    if (!Object.prototype.hasOwnProperty.call(component, "alternatives")) return { productId, quantity: component.quantity };
+    if (!Array.isArray(component.alternatives) || component.alternatives.length < 1 || component.alternatives.length > 3) return invalidMealBundle();
+    const alternatives = component.alternatives.map((option) => {
+      if (!option || Object.keys(option).sort().join(",") !== "productId,upgradeIqd" || !Number.isSafeInteger(option.upgradeIqd) || option.upgradeIqd < 0 || option.upgradeIqd > 1e9) return invalidMealBundle();
+      return { productId: addProduct(option.productId), upgradeIqd: option.upgradeIqd };
+    }).sort(compareProducts);
+    return { productId, quantity: component.quantity, alternatives };
+  });
+  return { version: 1, priceIqd, components: normalized.sort(compareProducts) };
+}
+function pricedBundleVariants(cart, component) {
+  return [{ productId: component.productId, upgradeIqd: 0 }, ...component.alternatives ?? []].map((option) => {
+    const matches = cart.lines.filter((line2) => line2.productId === option.productId && (line2.lineId ?? line2.productId) === option.productId && !line2.selectedOptions && !line2.optionPrices?.some((extra) => extra.unitChargeMinor > 0));
+    const line = matches[0];
+    if (!line) return { ...option, priceMinor: 0, available: 0 };
+    const priceMinor = line.unitPrice.minorAmount;
+    if (matches.length !== 1 || !Number.isSafeInteger(line.quantity) || line.quantity < 1 || !Number.isSafeInteger(priceMinor) || priceMinor <= 0 || priceMinor % 1e3 !== 0 || option.upgradeIqd * 1e3 >= priceMinor) return invalidMealBundle();
+    return { ...option, priceMinor, available: line.quantity };
+  });
+}
+function requirePublishedBundleMenu(cart) {
+  if (!cart.conditions.some(({ ConditionCheck }) => ConditionCheck?.Key?.sk === "MENU_VERSION#ACTIVE"))
+    return invalidMealBundle();
+}
+function planMealBundle(cart, terms) {
+  const { priceIqd, components } = mealBundleTerms(terms);
+  requirePublishedBundleMenu(cart);
+  let grossMinor = 0;
+  let upgradeMinor = 0;
+  const weights = [];
+  for (const component of components) {
+    let remaining = component.quantity;
+    const variants = pricedBundleVariants(cart, component).sort((a, b) => b.priceMinor - b.upgradeIqd * 1e3 - (a.priceMinor - a.upgradeIqd * 1e3) || a.upgradeIqd - b.upgradeIqd || compareProducts(a, b));
+    for (const variant of variants) {
+      const quantity = Math.min(remaining, variant.available);
+      if (quantity === 0) continue;
+      grossMinor += variant.priceMinor * quantity;
+      upgradeMinor += variant.upgradeIqd * 1e3 * quantity;
+      weights.push({
+        lineId: variant.productId,
+        unitWeightMinor: variant.priceMinor,
+        eligibleUnits: { firstUnit: 1, quantity }
+      });
+      remaining -= quantity;
+    }
+    if (remaining) return { amount: 0, weights: [] };
+  }
+  const amount = grossMinor - priceIqd * 1e3 - upgradeMinor;
+  if (!Number.isSafeInteger(amount)) return invalidMealBundle();
+  if (amount <= 0) return { amount: 0, weights: [] };
+  if (amount % 25e4 !== 0) return invalidMealBundle();
+  return { amount, weights, ...upgradeMinor ? { upgradeMinor } : {} };
+}
+function mealBundleExposure(cart, terms) {
+  const { priceIqd, components } = mealBundleTerms(terms);
+  requirePublishedBundleMenu(cart);
+  let minimumSavingMinor = -priceIqd * 1e3;
+  let maximumSavingMinor = minimumSavingMinor;
+  const prices = components.flatMap((component) => {
+    const variants = pricedBundleVariants(cart, component);
+    if (variants.some((variant) => variant.available < component.quantity)) return invalidMealBundle();
+    const net = variants.map((variant) => variant.priceMinor - variant.upgradeIqd * 1e3);
+    if (net.some((price) => (price - net[0]) % 25e4 !== 0)) return invalidMealBundle();
+    minimumSavingMinor += Math.min(...net) * component.quantity;
+    maximumSavingMinor += Math.max(...net) * component.quantity;
+    return variants.map(({ productId, priceMinor }) => ({ productId, priceMinor }));
+  });
+  if (!Number.isSafeInteger(maximumSavingMinor) || minimumSavingMinor <= 0 || minimumSavingMinor % 25e4 !== 0) return invalidMealBundle();
+  return { maximumSavingMinor, prices };
+}
 var knownFields = [
   "productId",
   "businessId",
@@ -261,7 +387,7 @@ function createStagingOrderGoodsPricing(options) {
   const TABLE = production ? stores.products : process.env.INVENTORY_PRODUCTS_TABLE || stores.products;
   const PLATFORM = production ? stores.platform : process.env.INVENTORY_PLATFORM_TABLE || stores.platform;
   const CATEGORY_TABLE = production ? stores.categories : process.env.INVENTORY_CATEGORIES_TABLE || stores.categories;
-  return Object.freeze({ async price(value) {
+  async function price(value) {
     const input = exact2(value, ["branchId", "items"]);
     if (!quoteEntityIdValid(input.branchId) || !Array.isArray(input.items) || input.items.length < 1 || input.items.length > 40) return fail("INVALID_GOODS_SELECTION");
     const branchId = input.branchId;
@@ -419,19 +545,91 @@ function createStagingOrderGoodsPricing(options) {
     if (publishedVersion) conditions.unshift({ ConditionCheck: { TableName: PLATFORM, Key: { pk: "BRANCH#" + branchId, sk: "MENU_VERSION#ACTIVE" }, ConditionExpression: "publishedVersion=:version", ExpressionAttributeValues: { ":version": publishedVersion } } });
     const result = { schemaVersion: 1, kind: "SERVER_GOODS_PRICE_PROPOSAL", sourceContract: usesOptionCatalog ? "BRANCH_PRODUCTS_OPTIONS_IQD_V1" : "SIMPLE_MANUAL_PRODUCTS_IQD_V1", branchId, lines, goodsGross };
     const fingerprint = quoteHash({ ...result, lines: [...lines].sort((a, b) => (a.lineId ?? a.productId).localeCompare(b.lineId ?? b.productId)) });
+    const categoryByProduct = Object.fromEntries([...products].map(([id2, product]) => [id2, product.categoryId]));
     return copy({
       ...result,
       fingerprint,
       conditions,
+      categoryByProduct,
       performsWrites: false,
       requiresAtomicComposition: true,
       requiresBranchAndAccountGuards: true,
       completeFinancialSnapshot: false
     });
-  } });
+  }
+  async function quoteGift(paidCart, terms) {
+    const { branchId, lines, goodsGross } = paidCart;
+    const menu = (cart) => cart.conditions.find(({ ConditionCheck }) => ConditionCheck.Key.sk === "MENU_VERSION#ACTIVE")?.ConditionCheck;
+    const paidMenu = menu(paidCart);
+    const rejectGift = (code) => {
+      throw Object.assign(Error(code), { status: 409, statusCode: 409, code });
+    };
+    if (!paidMenu) return rejectGift("GIFT_PUBLISHED_MENU_REQUIRED");
+    const minimumMinor = terms.minimumPaidIqd * 1e3;
+    const paidBaseMinor = lines.reduce((sum, line) => sum + line.quantity * (line.unitPrice.minorAmount - (line.optionPrices || []).reduce((charges, option) => charges + option.unitChargeMinor, 0)), 0);
+    const customerGoodsMinor = goodsGross.minorAmount;
+    if (paidBaseMinor < minimumMinor) return {
+      customerGoodsMinor,
+      discountMinor: 0,
+      goodsGrossMinor: customerGoodsMinor,
+      giftPreview: { eligible: false, minimumMinor, paidBaseMinor }
+    };
+    const giftCart = await price({ branchId, items: [{ productId: terms.productId, quantity: 1 }] }).catch((error) => {
+      if (error instanceof OrderGoodsPricingError && error.code !== "GOODS_PRICING_UNAVAILABLE")
+        return rejectGift("GIFT_PRODUCT_UNAVAILABLE");
+      throw error;
+    });
+    if (menu(giftCart)?.ExpressionAttributeValues[":version"] !== paidMenu.ExpressionAttributeValues[":version"])
+      return rejectGift("GIFT_PUBLISHED_MENU_REQUIRED");
+    const productId = terms.productId;
+    const { Item: product } = await options.db.send(new import_lib_dynamodb.GetCommand({
+      TableName: TABLE,
+      Key: { productId },
+      ConsistentRead: true
+    }));
+    const requiredUnits = 1 + lines.reduce((sum, line) => sum + (line.productId === productId ? line.quantity : 0), 0);
+    if (!product || product.productId !== productId || product.businessId !== branchId || product.isAvailable !== true || product.isDeleted === true || product.deletedAt != null || !Number.isSafeInteger(product.stock) || product.stock > 1e6 || product.stock < requiredUnits)
+      return rejectGift("GIFT_STOCK_UNAVAILABLE");
+    const referenceMinor = giftCart.goodsGross.minorAmount;
+    const giftLine = {
+      lineId: "GIFT#" + productId,
+      itemId: productId,
+      skuId: productId,
+      quantity: 1,
+      ...typeof product.name === "string" ? { name: product.name } : {},
+      benefitKind: "MERCHANT_GIFT",
+      unitPrice: 0,
+      referenceMinor,
+      netMinor: 0
+    };
+    const paidChecks = new Set(paidCart.conditions.map((condition) => JSON.stringify(condition)));
+    const conditions = [
+      ...giftCart.conditions.filter((condition) => condition.ConditionCheck.Key.sk !== "MENU_VERSION#ACTIVE" && !paidChecks.has(JSON.stringify(condition))),
+      { ConditionCheck: {
+        TableName: TABLE,
+        Key: { productId },
+        ConditionExpression: "businessId=:giftBranch AND isAvailable=:giftAvailable AND #stock >= :giftUnits AND #stock <= :giftMaximum",
+        ExpressionAttributeNames: { "#stock": "stock" },
+        ExpressionAttributeValues: { ":giftBranch": branchId, ":giftAvailable": true, ":giftUnits": requiredUnits, ":giftMaximum": 1e6 }
+      } }
+    ];
+    return {
+      customerGoodsMinor,
+      discountMinor: referenceMinor,
+      goodsGrossMinor: customerGoodsMinor + referenceMinor,
+      giftPreview: { eligible: true, productId, quantity: 1, referenceMinor, minimumMinor, paidBaseMinor },
+      giftLine,
+      conditions
+    };
+  }
+  return Object.freeze({ price, quoteGift });
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   OrderGoodsPricingError,
-  createStagingOrderGoodsPricing
+  createStagingOrderGoodsPricing,
+  mealBundleExposure,
+  mealBundleTerms,
+  planCappedUnitDiscount,
+  planMealBundle
 });

@@ -18,6 +18,7 @@ function selection(input,policy,businessId){
   'orders.cancel_after_acceptance':['BRANCH_MANAGER'],
   'orders.return_readiness':['BRANCH_MANAGER'],
   'orders.return_receipt':['BRANCH_MANAGER','OPERATIONAL_EMPLOYEE'],
+ 'orders.post_delivery_return_receipt':['BRANCH_MANAGER','OPERATIONAL_EMPLOYEE'],
  };
  if(grant.permissions.some(id=>explicit[id]
   ? !input.selectedPermissions?.includes(id)||!explicit[id].includes(role.id)

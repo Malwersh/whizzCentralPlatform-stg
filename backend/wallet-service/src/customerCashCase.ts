@@ -1,3 +1,4 @@
+import {reservePostDeliveryUnits,updatePostDeliveryUnitRefund} from './postDeliveryGoodsReturn';
 import {prepareCashAdjudication,cashAdjudicationAdjustment} from './cashAdjudication';
 import {createFullCashCompletion} from './fullCashCompletion';
 import {financialDispatchTables,isFinancialOrderProduction} from './walletBindings';
@@ -20,6 +21,7 @@ const uuid=(v:any)=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]
 const text=(v:any)=>typeof v==='string'&&v.trim().length>=5&&v.length<=1000;
 const fields:Record<string,string[]>={OPEN_CASH_REVIEW:[],RECORD_CASH_CONTACT:['party','channel','result'],APPROVE_CASH_ADJUDICATION:['reviewBasis','collectedIqd','outcome','evidenceReferences','confirmDelivered'],EXECUTE_CASH_ADJUDICATION:['decisionId','confirmExecution'],CANCEL_CASH_ADJUDICATION:['decisionId'],REPORT_CASH_PAYMENT:['reportedPaidIqd','confirmActualPayment'],
  VERIFY_CASH_COLLECTION:['customerReportId','driverReportId'],APPROVE_CUSTOMER_REFUND:['refundId','amountIqd','sourceKind','cashboxCode'],
+ APPROVE_GOODS_CASH_REFUND:['refundId','cashboxCode','returnVersion','goodsLines'],
  EXECUTE_CUSTOMER_REFUND:['refundId','confirmPhysicalExecution','reference'],ACKNOWLEDGE_CUSTOMER_REFUND:['refundId','confirmFullReceipt'],
  RECONCILE_CUSTOMER_REFUND:['refundId','reference'],CANCEL_CUSTOMER_REFUND:['refundId'],
  AUTHORIZE_RETURN_AFTER_REFUND:['confirmUndelivered'],
@@ -100,7 +102,15 @@ export function createCustomerCashCase(options:{db:Pick<DynamoDBDocumentClient,'
   }
   const f:CashReviewFacts={orderId:c.order.orderId,customerId:c.order.userSub,driverId:c.order.driverId,expectedIqd:c.expectedIqd,
    collectedIqd,settledIqd,collectionProofId,collectionProofDigest,settlementProofDigest:quoteHash(outcome??{state:'UNSETTLED',orderId:c.order.orderId})};
-  return {facts:f,guards};
+  return {facts:f,guards,outcome};
+ }
+ function requireCashRefundSource(order:Row,facts:CashReviewFacts,sourceKind:string){
+  // A delivered order with pinned unit pricing must go through a verified
+  // goods return. Existing cash receipts are still acknowledged and reconciled.
+  if(!['delivered','completed'].includes(order.status)||!Object.prototype.hasOwnProperty.call(order.commercialPricing??{},'goodsDiscountAllocation'))return;
+  // The cash planner limits driver custody to the jointly verified overpayment.
+  if(sourceKind==='DRIVER_UNSETTLED'&&facts.collectedIqd>facts.settledIqd)return;
+  fail('REFUND_GOODS_RECEIPT_REQUIRED');
  }
  function view(c:Awaited<ReturnType<typeof context>>,row:Row|null){
   return {success:true,orderId:c.order.orderId,caseKey:KEY,caseId:row?.caseId??null,version:row?.version??0,
@@ -121,7 +131,7 @@ export function createCustomerCashCase(options:{db:Pick<DynamoDBDocumentClient,'
   const c=await context(v.orderId),eventKey={orderId:v.orderId,sk:'CUSTOMER_CASH_EVENT#'+v.idempotencyKey},digest=quoteHash({...v,actor:c.actor}),prior=await strongGet(db,T.holds,eventKey);
   if(prior){if(prior.requestDigest!==digest)return fail();return {...prior.receipt,replayed:true};}
   if((c.row?.version??0)!==v.expectedVersion)return fail();
-  if(!c.row&&!['REPORT_CASH_PAYMENT','OPEN_CASH_REVIEW'].includes(v.action))return fail('CASH_REVIEW_UNAVAILABLE');
+  if(!c.row&&!['REPORT_CASH_PAYMENT','OPEN_CASH_REVIEW','APPROVE_GOODS_CASH_REFUND'].includes(v.action))return fail('CASH_REVIEW_UNAVAILABLE');
   if(c.order.cashReturnClearance!=null)return fail('CASH_REVIEW_CLOSED');
   if(c.row?.state==='CLOSED'&&v.action!=='REPORT_CASH_PAYMENT')return fail('CASH_REVIEW_CLOSED');
   let row:Row=c.row?detach(c.row):{...c.ck,kind:'CUSTOMER_CASH_REVIEW_CASE',financialSchemaVersion:4,caseId:'OEX:'+quoteHash({orderId:v.orderId,kind:KEY}).slice(0,48),customerId:c.order.userSub,driverId:c.order.driverId,branchId:c.order.storeId,acceptedTermsDigest:quoteHash(c.order.financialAcceptance),version:0,createdAt:c.at,reports:[],refunds:createCustomerCashReview(v.orderId),state:'REVIEW_REQUIRED'};
@@ -194,6 +204,9 @@ export function createCustomerCashCase(options:{db:Pick<DynamoDBDocumentClient,'
   }else if(v.action==='CANCEL_CUSTOMER_REFUND'){
    if(c.actor.kind!=='STAFF')return fail('CASH_REVIEW_FORBIDDEN');const r=row.refunds.refunds.find((r:Row)=>r.refundId===v.refundId);if(!r)return fail('REFUND_STATE_CONFLICT');guards.push(...await options.authorizeStaff(c.actor,'FINANCIAL',r.amountIqd));
    row.refunds=cancelCustomerRefund(row.refunds,c.actor,{refundId:v.refundId,reason:v.reason},c.at);
+   const release=await updatePostDeliveryUnitRefund(db,c.order,r,'CANCELLED',c.at);
+   if(release)ops.push(...release);
+   else if(row.goodsUnitRefundIds?.includes(v.refundId))return fail('POST_DELIVERY_RETURN_CONFLICT');
   }else if(v.action==='CLOSE_CUSTOMER_CASH_REVIEW'||v.action==='AUTHORIZE_RETURN_AFTER_REFUND'){
    const allowReturn=v.action==='AUTHORIZE_RETURN_AFTER_REFUND';
    if(c.actor.kind!=='STAFF'||(allowReturn?v.confirmUndelivered!==true:v.confirmCompletedReview!==true))return fail('CASH_REVIEW_FORBIDDEN');
@@ -223,15 +236,32 @@ export function createCustomerCashCase(options:{db:Pick<DynamoDBDocumentClient,'
    row.state='CLOSED';row.closedAt=c.at;row.closedBy=c.actor.subjectId;row.closureReason=v.reason.trim();
   }else{
    const proof=await financialFacts(c,row);guards.push(...proof.guards);const f=proof.facts;
-   if(v.action==='APPROVE_CUSTOMER_REFUND'){
-    if(c.actor.kind!=='STAFF')return fail('CASH_REVIEW_FORBIDDEN');const approvalGuards=await options.authorizeStaff(c.actor,'FINANCIAL',v.amountIqd);guards.push(...approvalGuards);
+   if(['APPROVE_CUSTOMER_REFUND','APPROVE_GOODS_CASH_REFUND'].includes(v.action)){
+    if(c.actor.kind!=='STAFF')return fail('CASH_REVIEW_FORBIDDEN');
+    const goodsRefund=v.action==='APPROVE_GOODS_CASH_REFUND';
+    const sourceKind=goodsRefund?'COMPANY_CASHBOX':v.sourceKind;
+    let amountIqd=v.amountIqd;
+    if(goodsRefund){
+     if(production||process.env.POST_DELIVERY_GOODS_RETURNS_ENABLED!=='true'||!['delivered','completed'].includes(c.order.status)||
+        !uuid(v.refundId)||!Number.isSafeInteger(v.returnVersion)||!proof.outcome||
+        proof.outcome.settlementModel!=='FULL_CASH_AT_DELIVERY_V1'||proof.outcome.allocation?.paymentMethod!=='COD'||
+        c.order.cashCollected!==true||c.order.cashCollectedAmount!==f.settledIqd)return fail('REFUND_GOODS_RECEIPT_REQUIRED');
+     const reservation=await reservePostDeliveryUnits(db,c.order,v,{
+      collectedGoods:proof.outcome.allocation.customerGoodsPayment,collectionProofDigest:f.collectionProofDigest,
+     },row.refunds.refunds,c.actor.subjectId,c.at);
+     amountIqd=reservation.refund.customerRefundIqd;
+     if(amountIqd===0)return fail('GOODS_RETURN_REQUIRES_NON_CASH_CORRECTION');
+     ops.push(...reservation.operations);
+     row.goodsUnitRefundIds=[...(row.goodsUnitRefundIds??[]),v.refundId];
+    }else requireCashRefundSource(c.order,f,sourceKind);
+    const approvalGuards=await options.authorizeStaff(c.actor,'FINANCIAL',amountIqd);guards.push(...approvalGuards);
     let source:any;
-    if(v.sourceKind==='DRIVER_UNSETTLED'){if(v.cashboxCode!==null)return fail('REFUND_SOURCE_INVALID');source={kind:'DRIVER_UNSETTLED',driverId:c.order.driverId};}
-    else if(v.sourceKind==='COMPANY_CASHBOX'&&cashboxCode(v.cashboxCode)){
+    if(sourceKind==='DRIVER_UNSETTLED'){if(v.cashboxCode!==null)return fail('REFUND_SOURCE_INVALID');source={kind:'DRIVER_UNSETTLED',driverId:c.order.driverId};}
+    else if(sourceKind==='COMPANY_CASHBOX'&&cashboxCode(v.cashboxCode)){
      const box=await strongGet(db,T.platform,cashboxKey(v.cashboxCode));if(!box||box.kind!=='MERCHANT_CASHBOX'||box.status!=='ACTIVE')return fail('PAYOUT_CASHBOX_UNAVAILABLE');
      const custodian=await cashboxCustodian(db,box.custodianEmployeeId);guards.push(exactCheck(T.platform,cashboxKey(box.code),box),cashEmployeeGuard(custodian));source={kind:'COMPANY_CASHBOX',code:box.code,custodianId:custodian.employeeId};
     }else return fail('REFUND_SOURCE_INVALID');
-    row.refunds=approveCustomerRefund(row.refunds,f,c.actor,{refundId:v.refundId,amountIqd:v.amountIqd,source,reason:v.reason},c.at);
+    row.refunds=approveCustomerRefund(row.refunds,f,c.actor,{refundId:v.refundId,amountIqd,source,reason:v.reason},c.at);
     row.refundApprovalGuards={...(row.refundApprovalGuards??{}),[v.refundId]:detach(approvalGuards)};
    }else if(v.action==='EXECUTE_CUSTOMER_REFUND'){
     const r=row.refunds.refunds.find((r:Row)=>r.refundId===v.refundId);if(!r)return fail('REFUND_STATE_CONFLICT');
@@ -248,6 +278,10 @@ export function createCustomerCashCase(options:{db:Pick<DynamoDBDocumentClient,'
      ops.push(put(T.holds,sourceProof,{orderId:v.orderId,sk:sourceProof.sk},null));
     }
     const executor=production&&c.actor.kind==='DRIVER'?{...c.actor,subjectId:c.order.driverId}:c.actor;
+    const unitPosting=await updatePostDeliveryUnitRefund(db,c.order,r,'PAID',c.at,{journalId,digest:sourceProof!.digest});
+    if(unitPosting)ops.push(...unitPosting);
+    else if(row.goodsUnitRefundIds?.includes(v.refundId))return fail('POST_DELIVERY_RETURN_CONFLICT');
+    else requireCashRefundSource(c.order,f,r.source.kind);
    row.refunds=executeCustomerRefund(row.refunds,f,executor,{refundId:v.refundId,confirmPhysicalExecution:v.confirmPhysicalExecution,sourceJournalId:journalId,reference:v.reference},c.at);
     row.refundSourceProofs={...(row.refundSourceProofs??{}),[r.refundId]:{table:r.source.kind==='COMPANY_CASHBOX'?T.platform:T.holds,key:r.source.kind==='COMPANY_CASHBOX'?{pk:sourceProof!.pk,sk:sourceProof!.sk}:{orderId:v.orderId,sk:sourceProof!.sk},digest:sourceProof!.digest,journalId}};
    }else if(v.action==='ACKNOWLEDGE_CUSTOMER_REFUND'){
@@ -264,7 +298,7 @@ export function createCustomerCashCase(options:{db:Pick<DynamoDBDocumentClient,'
   row={...row,version:row.version+1,updatedAt:c.at};
   if(Buffer.byteLength(JSON.stringify(row))>300000)return fail('CASH_REVIEW_LIMIT');
   const receipt=view(c,row),index=await exceptionCaseIndexOperation(db,{caseId:row.caseId,orderId:v.orderId,caseKey:KEY,caseType:'CUSTOMER_CASH_REVIEW',state:row.state,open:row.state!=='CLOSED',at:c.at,branchId:c.order.storeId,dueAt:row.activePhase.responseDueAt});
-  if(!ops.some(op=>op.Update?.TableName===T.orders))guards.push(exactCheck(T.orders,c.key,c.order,[...new Set([...Object.keys(c.order),'openPaymentClaimId','financialOutcome','cashCollectedAmount'])]));
+  if(!ops.some(op=>op.Update?.TableName===T.orders))guards.push(exactCheck(T.orders,c.key,c.order,[...new Set([...Object.keys(c.order),'openPaymentClaimId','financialOutcome','cashCollectedAmount','commercialPricing'])]));
   const event={...eventKey,kind:'ORDER_EXCEPTION_CASE_EVENT',cashReviewSchemaVersion:1,financialSchemaVersion:4,branchId:c.order.storeId,driverId:c.order.driverId,caseId:row.caseId,actorKind:c.actor.kind,actorId:c.actor.subjectId,action:v.action,reason:v.reason.trim(),createdAt:c.at,requestDigest:digest,receipt};
   ops.push(index,put(T.holds,row,c.ck,c.row),put(T.holds,event,eventKey,null),{Put:{TableName:T.audit,Item:{datePartition:'date#'+c.at.slice(0,10).replace(/-/g,''),sk:c.at+'#'+v.idempotencyKey,logId:v.idempotencyKey,orderId:v.orderId,caseId:row.caseId,actorId:c.actor.subjectId,actorKind:c.actor.kind,action:v.action,reason:v.reason.trim(),createdAt:c.at},ConditionExpression:'attribute_not_exists(sk)'}});
   if(!equal(c.actor,await authenticate()))return fail('UNAUTHORIZED');

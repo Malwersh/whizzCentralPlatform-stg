@@ -50,6 +50,95 @@ test('active manager activates while revoked manager cannot consent',async()=>{
 test('approved terms appear in existing view',async()=>{
  const f=setup(),r=await call(f,editor(),save());await call(f,owner,decision(r,'ACCEPT_DELIVERY'));const view=await service(f.ctx,owner,'GET',{businessId:'branch'});assert.deepEqual(view.items.find(x=>x.draft.kind==='DELIVERY').current.policy,policy());
 });
+test('owner delivery offers view scopes drafts and approved balances to the branch',async()=>{
+ const f=setup(),r=await call(f,editor(),save());
+ const input={businessId:'branch',view:'delivery-offers'};
+ const manager={kind:'OWNER',sub:'manager'};
+ f.put(P,{pk:'BRANCH#branch',sk:'MEMBER#manager',subjectId:'manager',businessId:'branch',
+  ownerId:'owner',role:'MANAGER',status:'ACTIVE',version:1});
+ await assert.rejects(service(f.ctx,manager,'GET',input),/BUSINESS_UNAVAILABLE/);
+ await assert.rejects(service(f.ctx,editor(),'GET',input),/PERMISSION_REQUIRED/);
+ const read=()=>service({...f.ctx,agreementsOnly:true},owner,'GET',input);
+ const pending=await read();
+ assert.equal(pending.items.length,1);
+ assert.equal(pending.items[0].draft.publishedVersion,null);
+ assert.equal(pending.items[0].deliveryBudget,null);
+ await call(f,owner,decision(r,'ACCEPT_DELIVERY'));
+ const published=(await read()).items[0];
+ assert.equal(published.draft.publishedVersion,1);
+ assert.deepEqual(published.deliveryBudget,{
+  version:1,
+  merchant:{totalIqd:0,reservedIqd:0,spentIqd:0,availableIqd:0},
+  platform:{totalIqd:100000,reservedIqd:0,spentIqd:0,availableIqd:100000}
+ });
+ const revised=save();
+ revised.draftVersion=published.draft.version;
+ revised.baseVersion=1;
+ revised.values.version=2;
+ revised.values.customerRule={kind:'AMOUNT_OFF',amount:m('2500')};
+ revised.values.limits.platformBudget=m('70000');
+ await call(f,editor(),revised);
+ const underReview=(await read()).items[0];
+ assert.equal(underReview.draft.publishedVersion,null);
+ assert.equal(underReview.draft.values.limits.platformBudget.minorAmount,70000000);
+ assert.equal(underReview.current.policy.version,1);
+ assert.deepEqual(underReview.deliveryBudget,published.deliveryBudget);
+ const key={pk:'DELIVERY_BUDGET#delivery',sk:'VERSION#1'};
+ f.put(S,{...f.get(S,key),platformAvailable:300000000});
+ assert.equal((await read()).items[0].deliveryBudget,null);
+ f.ctx.deliveryFundingEnabled=false;
+ const disabled=await read();
+ assert.equal(disabled.can.deliveryEnabled,false);
+ assert.deepEqual(disabled.items,[]);
+});
+test('approved delivery offer flows through checkout preview, reservation and budget settlement',async()=>{
+ const {TransactWriteCommand}=require('@aws-sdk/lib-dynamodb');
+ const {createStagingDeliveryPromotionSelection}=require('../../wallet-service/dist/deliveryPromotionSelection');
+ const {createStagingDeliveryCampaignBudget}=require('../../wallet-service/dist/deliveryCampaignBudget');
+ const {composeQuoteOrderOperations}=require('../../wallet-service/dist/deliveryQuoteOrder');
+ const {fixture:pricingFixture}=require('../../wallet-service/test/helpers/delivery-promotion-fixture.cjs');
+ const f=setup(),branchKey={businessId:'branch'};
+ f.put('WhizzMerchants_Businesses',{...f.get('WhizzMerchants_Businesses',branchKey),isActive:true});
+ const draft=save();
+ draft.values.eligibility.minimumGoods=m('20000');
+ draft.values.customerRule={kind:'AMOUNT_OFF',amount:m('2500')};
+ const saved=await call(f,editor(),draft);
+ const now=()=>Date.parse('2026-10-18T12:00:00.000Z');
+ const {pricingRequest}=pricingFixture();
+ const options={db:f.ctx.db,pricingRequest,now,customerFacts:async()=>({
+  customerId:'customer',isNewCustomer:false,conditions:[{ConditionCheck:{
+   TableName:'WizzUser_users_staging',Key:{userId:'customer'},ConditionExpression:'attribute_exists(userId)'
+  }}]
+ })};
+ const facts={orderId:'cash-order',branchId:'branch',merchantId:'merchant',goodsGross:m('22000'),
+  goodsAfterDiscounts:m('20000'),hasGoodsDiscount:true,referenceFee:m('4000')};
+ const preview=createStagingDeliveryPromotionSelection({...options,previewOnly:true});
+ assert.equal((await preview.prepare(facts)).applied,false);
+ await call(f,owner,decision(saved,'ACCEPT_DELIVERY'));
+ assert.equal((await preview.prepare({...facts,goodsAfterDiscounts:m('19999')})).applied,false);
+ const shown=await preview.prepare(facts);
+ assert.equal(shown.customerFee.minorAmount,1500000);
+ assert.deepEqual(shown.operations,[]);
+ const checkout=createStagingDeliveryPromotionSelection(options);
+ const balance=async()=>(await service(f.ctx,owner,'GET',{businessId:'branch',view:'delivery-offers'}))
+  .items[0].deliveryBudget.platform;
+ const write=operations=>f.ctx.db.send(new TransactWriteCommand({TransactItems:composeQuoteOrderOperations(operations)}));
+ const budget=createStagingDeliveryCampaignBudget({db:f.ctx.db,now});
+ const first=await checkout.prepare(facts);
+ assert.deepEqual(first.deliveryFunding,shown.deliveryFunding);
+ await write(first.operations);
+ assert.deepEqual(await balance(),{totalIqd:100000,reservedIqd:2500,spentIqd:0,availableIqd:97500});
+ const release={orderId:facts.orderId,outcome:'RELEASED',expectedFunding:first.deliveryFunding};
+ await write((await budget.settle(release)).operations);
+ assert.equal((await budget.settle(release)).replayed,true);
+ assert.equal((await balance()).availableIqd,100000);
+ const secondId='second-cash-order',second=await checkout.prepare({...facts,orderId:secondId});
+ await write(second.operations);
+ const capture={orderId:secondId,outcome:'CAPTURED',expectedFunding:second.deliveryFunding};
+ await write((await budget.settle(capture)).operations);
+ assert.equal((await budget.settle(capture)).replayed,true);
+ assert.deepEqual(await balance(),{totalIqd:100000,reservedIqd:0,spentIqd:2500,availableIqd:97500});
+});
 test('transaction conflict leaves no consent or published policy',async()=>{
  const f=setup(),r=await call(f,editor(),save());f.break();await assert.rejects(call(f,owner,decision(r,'ACCEPT_DELIVERY')),/VERSION_OR_STATE_CONFLICT/);assert.equal(f.get(S,{pk:'DELIVERY_FUNDING#delivery',sk:'CURRENT'}),undefined);assert.equal(f.get(S,{pk:'DELIVERY_FUNDING#delivery',sk:'CONSENT#1'}),undefined);
 });

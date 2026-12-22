@@ -75,3 +75,14 @@ test('header offers respect source, selection, region and actual active offers',
  merchant.status='paused';config={enabled:true,source:'merchant'};assert.equal((await publicFeed(f.ctx,event)).campaigns.length,0);
  merchant.status='active';f.targets.merchant1.regionId='district';const d=await publicFeed(f.ctx,{path:'/staff/public/home-offer',queryStringParameters:{campaignId:'m',offerSource:'merchant',regionId:'district'}});assert.equal(d.offer.source,'merchant');
 });
+
+test('private merchant offers cannot be promoted or opened through existing public placements', async()=>{
+ const f=fixture();
+ f.targets.offer={discountId:'offer',businessId:'merchant1',type:'percentage',value:10,status:'active',privateCode:'INVITE-123'};
+ const placement={...slide(),action:{type:'discount',id:'offer'}};
+ await assert.rejects(save(f,placement),/destination/);
+ f.current.slides=[placement];
+ assert.deepEqual((await publicFeed(f.ctx,{})).slides,[]);
+ const queryStringParameters={campaignId:'offer',source:'merchant'};
+ assert.deepEqual((await publicFeed(f.ctx,{queryStringParameters})).campaigns,[]);
+});

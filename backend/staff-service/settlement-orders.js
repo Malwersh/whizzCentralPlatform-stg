@@ -13,7 +13,13 @@ const productionEvidence = {
  'wizz-production-MerchantPlatform':'staging-MerchantPlatform',
  'wizz-production-Wallets':'staging-Wallets',
 };
-function projectEvidenceDb(db){return {send(command){const q=command.input,table=productionEvidence[q.TableName]||q.TableName,keys=fields[table];if(command.constructor.name!=='GetCommand'||!keys||table==='staging-MerchantPlatform'&&!String(q.Key?.pk||'').startsWith('FULL_CASH_JOURNAL#'))return db.send(command);const names=Object.fromEntries(keys.map((field,n)=>['#p'+n,field]));return db.send(new GetCommand({...q,ProjectionExpression:Object.keys(names).join(','),ExpressionAttributeNames:names}));}};}
+const offerFundingEvidence={
+ 'FULL_CASH_FUNDING_COMMITMENT':['orderId','sk','kind','branchId','status','createdAt',
+  'campaignBudget','snapshotDigest','consumedAt','releasedAt'],
+ 'POST_DELIVERY_UNIT_REFUNDS':['orderId','sk','kind','branchId','allocationDigest','refunds'],
+};
+function projectEvidenceDb(db){return {send(command){const q=command.input,table=productionEvidence[q.TableName]||q.TableName,keys=table==='staging-Holds'&&Object.hasOwn(offerFundingEvidence,q.Key?.sk)
+ ?offerFundingEvidence[q.Key.sk]:fields[table];if(command.constructor.name!=='GetCommand'||!keys||table==='staging-MerchantPlatform'&&!String(q.Key?.pk||'').startsWith('FULL_CASH_JOURNAL#'))return db.send(command);const names=Object.fromEntries(keys.map((field,n)=>['#p'+n,field]));return db.send(new GetCommand({...q,ProjectionExpression:Object.keys(names).join(','),ExpressionAttributeNames:names}));}};}
 async function read(db,input){
  const evidenceDb=projectEvidenceDb(db);
  if(!input||!valid(input.branchId)||input.view!=='orders'||Object.keys(input).some(k=>!['branchId','view','cursor'].includes(k)))invalid();

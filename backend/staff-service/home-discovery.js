@@ -30,7 +30,7 @@ async function offerFacts(ctx,scope){
   const pending=(async()=>{const out=[];for(const [table,source]of [['WhizzMerchants_Discounts','merchant'],['WizzCentral_Platform_Discounts','platform']]){let cursor;for(let page=0;page<20;page++){const r=await ctx.db.send(new ScanCommand({TableName:table,ExclusiveStartKey:cursor,Limit:200}));out.push(...(r.Items||[]).map(row=>({row,source})));if(out.length>2000)throw fail('Offer discovery capacity exceeded.',503);cursor=r.LastEvaluatedKey;if(!cursor)break;if(page===19)throw fail('Incomplete offer discovery.',503);}}return out;})();entry={until:Date.now()+60000,pending};offerCache.set(ctx.db,entry);pending.catch(()=>offerCache.delete(ctx.db));
  }
  const ids=new Set();let all=false,expires=Date.now()+60000;
- for(const {row,source}of await entry.pending){if(row.benefit||!scope.offerLive(row))continue;
+ for(const {row,source}of await entry.pending){if(row.benefit||row.privateCode!=null||!scope.offerLive(row))continue;
   try{await scope.eligibility(ctx.db,row,{identity:scope.identity,customer:scope.customer,regionIds:scope.regionIds,source,preview:true});}catch(e){if(e.status===409||e.statusCode===409)continue;throw e;}
   const end=scope.offerEnd?.(row);if(end&&Number.isFinite(Date.parse(end)))expires=Math.min(expires,Date.parse(end));
   const targets=row.targetRestaurants?.length?row.targetRestaurants:row.allowedBusinessIds?.length?row.allowedBusinessIds:row.businessIds?.length?row.businessIds:row.businessId?[row.businessId]:[];

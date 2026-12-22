@@ -21,7 +21,7 @@ function fixture(){
  guard:a=>({ConditionCheck:{TableName:S,Key:{pk:'EMPLOYEE#'+a.employeeId,sk:'PROFILE'},ConditionExpression:'attribute_exists(pk)'}}),
  audit:(who,action,before,after,id)=>({Put:{TableName:S,Item:{pk:'AUDIT',sk:'2026-10-16T12:00:00.000Z#'+id,actorId:who,action,before,after}}})};
  ctx.db={send:async c=>{commands.push(c);const x=c.input,name=c.constructor.name;if(name==='GetCommand')return {Item:get(x.TableName,x.Key)};
- if(name==='QueryCommand')return paged?{Items:[],LastEvaluatedKey:{pk:'BRANCH#branch',sk:'COMMERCIAL#next'}}:{Items:[...rows.values()].filter(r=>r.pk===x.ExpressionAttributeValues[':pk']&&(x.ExpressionAttributeValues[':pk']==='AUDIT'?['COMMERCIAL_ACCEPT_AGREEMENT','COMMERCIAL_ACCEPT_FUNDING'].includes(r.action):r.sk.startsWith('COMMERCIAL#')))};
+ if(name==='QueryCommand')return paged?{Items:[],LastEvaluatedKey:{pk:'BRANCH#branch',sk:'COMMERCIAL#next'}}:{Items:[...rows.values()].filter(r=>r.pk===x.ExpressionAttributeValues[':pk']&&(x.ExpressionAttributeValues[':pk']==='AUDIT'?['COMMERCIAL_ACCEPT_AGREEMENT','COMMERCIAL_ACCEPT_FUNDING'].includes(r.action):r.sk.startsWith(x.ExpressionAttributeValues[':prefix']??x.ExpressionAttributeValues[':p']??'COMMERCIAL#')))};
  if(name!=='TransactWriteCommand')throw Error(name);
  const touched=x.TransactItems.map(op=>{const o=Object.values(op)[0];return key(o.TableName,o.Key||(o.TableName===B?{businessId:o.Item.businessId}:o.TableName.endsWith('_Discounts')?{discountId:o.Item.discountId}:{pk:o.Item.pk,sk:o.Item.sk}));});assert.equal(new Set(touched).size,touched.length,'one operation per DynamoDB item');
  if(broken)throw Object.assign(Error('conflict'),{name:'TransactionCanceledException'});

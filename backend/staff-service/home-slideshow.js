@@ -24,6 +24,7 @@ function assets(ctx){
 
 function offerInfo(row){return {...require('./offers').normalize(row),status:row.isActive===false?'inactive':row.status||(row.isActive===true?'active':'inactive')};}
 function offerLive(row){
+ if(row.privateCode!=null)return false;
  const engine=require('./discount-engine');try{const d=row.businessId?engine.normalizeDiscount(row):engine.normalizePlatformPromo(row);if(!(row.businessId?engine.validateDiscount(d,Number.MAX_SAFE_INTEGER):engine.validatePlatformPromo(d,Number.MAX_SAFE_INTEGER)).valid)return false;}catch{return false;}
  const o=offerInfo(row),now=Date.now(),limit=row.usageLimit??row.usage_limit??null,used=row.usageCount??row.usage_count??row.usage??row.currentUsage??0;
  return row.isActive!==false&&o.status==='active'&&(!o.startAt||(Number.isFinite(Date.parse(o.startAt))&&Date.parse(o.startAt)<=now))&&(!o.endAt||(Number.isFinite(Date.parse(o.endAt))&&now<Date.parse(o.endAt)))&&(!limit||used<limit);
@@ -31,7 +32,7 @@ function offerLive(row){
 async function target(ctx,s){
  const key=s.action.type==='merchant'?{businessId:s.action.id}:['campaign','discount','platform'].includes(s.action.type)?{discountId:s.action.id}:{categoryId:s.action.id};
  const row=await get(ctx,s.action.type==='platform'?TABLES.campaign:TABLES[s.action.type],key);
- if(!row||row.benefit||row.isDeleted||row.deletedAt)throw fail('Selected destination is no longer available.');
+ if(!row||row.benefit||row.isDeleted||row.deletedAt||(s.action.type==='discount'&&row.privateCode!=null))throw fail('Selected destination is no longer available.');
  if(s.action.type==='platform'&&row.discountSource==='campaign')throw fail('Choose this offer from Campaign / promo.');
  if(s.action.type==='category'&&(row.businessId||row.business_id)!==s.action.merchantId)throw fail('Category does not belong to this merchant.');
  return row;
@@ -48,7 +49,7 @@ async function route(ctx,actor,method,path,input){
   const [merchants,campaigns,categories,regions,discounts]=await Promise.all(Object.values(TABLES).map(t=>scan(ctx,t)));
   const visible=merchants.filter(m=>!m.isDeleted&&!m.deletedAt&&(actor.scope?.allRegions===true||actor.scope?.regionIds?.includes(m.regionId)));
   const ids=new Set(visible.map(m=>m.businessId));
-  return {platformDiscounts:campaigns.filter(c=>!c.benefit&&c.discountSource!=='campaign'&&!c.isDeleted&&!c.deletedAt).map(c=>({...offerInfo(c),id:c.discountId,label:(c.title||c.name||c.code||c.discountId)+(c.code?' ('+c.code+')':'')})),discounts:discounts.filter(d=>ids.has(d.businessId)&&!d.isDeleted&&!d.deletedAt).map(d=>({...offerInfo(d),id:d.discountId,merchantId:d.businessId,label:(d.title||d.name||d.discountId)+' — '+(visible.find(m=>m.businessId===d.businessId)?.businessName||d.businessId)})),merchants:visible.map(m=>({id:m.businessId,label:m.businessName||m.businessNameArabic||m.name||m.businessId})),campaigns:campaigns.filter(c=>!c.benefit&&c.discountSource==='campaign'&&!c.isDeleted).map(c=>({...offerInfo(c),id:c.discountId,label:(c.title||c.name||c.code)+' ('+c.code+')'})),categories:categories.filter(c=>ids.has(c.businessId||c.business_id)&&c.isActive!==false&&c.is_active!==false).map(c=>({id:c.categoryId,merchantId:c.businessId||c.business_id,label:c.name_ar||c.categoryName||c.category_name||c.name||c.categoryId})),regions:regions.filter(r=>actor.scope?.allRegions===true||actor.scope?.regionIds?.includes(r.regionId)).map(r=>({id:r.regionId,parentId:r.parent_id,label:[r.name_ar,r.name_en||r.name].filter(Boolean).join(' / ')||r.regionId}))};
+  return {platformDiscounts:campaigns.filter(c=>!c.benefit&&c.discountSource!=='campaign'&&!c.isDeleted&&!c.deletedAt).map(c=>({...offerInfo(c),id:c.discountId,label:(c.title||c.name||c.code||c.discountId)+(c.code?' ('+c.code+')':'')})),discounts:discounts.filter(d=>ids.has(d.businessId)&&!d.isDeleted&&!d.deletedAt&&d.privateCode==null).map(d=>({...offerInfo(d),id:d.discountId,merchantId:d.businessId,label:(d.title||d.name||d.discountId)+' — '+(visible.find(m=>m.businessId===d.businessId)?.businessName||d.businessId)})),merchants:visible.map(m=>({id:m.businessId,label:m.businessName||m.businessNameArabic||m.name||m.businessId})),campaigns:campaigns.filter(c=>!c.benefit&&c.discountSource==='campaign'&&!c.isDeleted).map(c=>({...offerInfo(c),id:c.discountId,label:(c.title||c.name||c.code)+' ('+c.code+')'})),categories:categories.filter(c=>ids.has(c.businessId||c.business_id)&&c.isActive!==false&&c.is_active!==false).map(c=>({id:c.categoryId,merchantId:c.businessId||c.business_id,label:c.name_ar||c.categoryName||c.category_name||c.name||c.categoryId})),regions:regions.filter(r=>actor.scope?.allRegions===true||actor.scope?.regionIds?.includes(r.regionId)).map(r=>({id:r.regionId,parentId:r.parent_id,label:[r.name_ar,r.name_en||r.name].filter(Boolean).join(' / ')||r.regionId}))};
  }
  if(method==='POST'&&path==='/staff/slideshow/upload'){
   if(!allowed(actor,'promotions.create')&&!allowed(actor,'promotions.edit'))throw fail('You do not have permission to upload images.',403);

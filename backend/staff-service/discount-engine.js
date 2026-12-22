@@ -53,6 +53,33 @@ function validShape(d, total) {
     if(d.maxDiscountAmount!=null&&d.maxDiscount!=null&&d.maxDiscountAmount!==d.maxDiscount)return false;
     return true;
 }
+// ISO weekdays (Monday = 1), minutes after midnight in Baghdad.
+function validWeeklySchedule(schedule) {
+    return Array.isArray(schedule) && schedule.length >= 1 && schedule.length <= 28 &&
+        schedule.every(window => window && Number.isInteger(window.day) &&
+            window.day >= 1 && window.day <= 7 &&
+            Number.isInteger(window.startMinute) && window.startMinute >= 0 &&
+            window.startMinute < 1440 && Number.isInteger(window.endMinute) &&
+            window.endMinute >= 0 && window.endMinute <= 1440 &&
+            window.startMinute !== window.endMinute);
+}
+
+function matchesWeeklySchedule(schedule, instant) {
+    if (schedule === undefined) return true;
+    if (!validWeeklySchedule(schedule)) return false;
+    const local = new Date(instant.getTime() + 3 * 60 * 60 * 1000);
+    const day = local.getUTCDay() || 7;
+    const previousDay = day === 1 ? 7 : day - 1;
+    const minute = local.getUTCHours() * 60 + local.getUTCMinutes();
+    return schedule.some(({day: windowDay, startMinute, endMinute}) => {
+        if (startMinute < endMinute) {
+            return windowDay === day && minute >= startMinute && minute < endMinute;
+        }
+        return (windowDay === day && minute >= startMinute) ||
+            (windowDay === previousDay && minute < endMinute);
+    });
+}
+
 function validateDiscount(discount, orderTotalFils) {
     if (!validShape(discount, orderTotalFils)) return {valid:false,message:'Unsupported or invalid discount'};
     if (removed(discount)||!supported(discount)||discount.isActive===false||discount.status !== 'active') {
@@ -65,6 +92,10 @@ function validateDiscount(discount, orderTotalFils) {
     }
     if (discount.validTo && now >= new Date(discount.validTo)) {
         return { valid: false, message: 'Discount has expired' };
+    }
+
+    if (!matchesWeeklySchedule(discount.weeklySchedule, now)) {
+        return {valid:false, code:'OFFER_OUTSIDE_WEEKLY_SCHEDULE', message:'Discount is not available at this time'};
     }
 
     const minOrderFils = decimalThousand(discount.minimumOrderAmount);
@@ -137,7 +168,7 @@ function calculateDiscountAmount(discount, total, items, deliveryFee) {
 // Keep the fils calculator above precise for internal calculations and legacy snapshots.
 function calculateCheckoutDiscountAmount(discount, total, items, deliveryFee) {
  if(discount.calculationMode==='perItem') {
-  if(!supported(discount))throw Error('INVALID_ITEM_DISCOUNT');
+  if(discount.unitDiscount!=null||!supported(discount))throw Error('INVALID_ITEM_DISCOUNT');
   let saving=0;
   for(const item of items||[]) {
    if(!(discount.applicable_item_ids||[]).includes(item.itemId||item.id))continue;
@@ -220,6 +251,8 @@ function validatePlatformPromo(promo, orderTotalFils) {
 
 module.exports = {
     validShape,
+    validWeeklySchedule,
+    matchesWeeklySchedule,
     decimalThousand,
     normalizeDiscount,
     validateDiscount,

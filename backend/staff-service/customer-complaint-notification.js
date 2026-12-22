@@ -1,6 +1,6 @@
 'use strict';
 const {createHash}=require('crypto');
-const titles={REQUEST_INFO:'نحتاج معلومات لإكمال مراجعة شكواك',DECIDE:'صدر قرار بشأن شكواك',RESOLVE_APPEAL:'صدر قرار مراجعة اعتراضك',CLOSE:'أُغلقت مراجعة شكواك'};
+const titles={REQUEST_INFO:'نحتاج معلومات لإكمال مراجعة شكواك',DECIDE:'صدر قرار بشأن شكواك',RESOLVE_APPEAL:'صدر قرار مراجعة اعتراضك',CLOSE:'أُغلقت مراجعة شكواك',CLOSE_GOODS_RETURN:'أُغلقت مراجعة شكواك'};
 function complaintBody(action,row){
  let raw='';
  if(action==='REQUEST_INFO')raw=row?.customerRequest?.text||'';

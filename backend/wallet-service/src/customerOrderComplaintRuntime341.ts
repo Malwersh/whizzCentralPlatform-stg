@@ -1,3 +1,4 @@
+import {preparePostDeliveryGoodsReturn} from './postDeliveryGoodsReturn';
 import {DynamoDBClient} from '@aws-sdk/client-dynamodb';
 import {DynamoDBDocumentClient,GetCommand} from '@aws-sdk/lib-dynamodb';
 import {CognitoIdentityProviderClient} from '@aws-sdk/client-cognito-identity-provider';
@@ -15,6 +16,7 @@ export function createCustomerOrderComplaintRuntime(options:{db:Pick<DynamoDBDoc
  const authenticate=()=>options.action==='staff_order_complaint'?authority.authenticate():authenticateFinancialIdentity(options.cognito,options.accessToken,'CUSTOMER');
  const get=async(table:string,key:Row)=>(await db.send(new GetCommand({TableName:table,Key:key,ConsistentRead:true}))).Item;
  return createCustomerOrderComplaints({db,now,authenticate,
+  prepareGoodsReturn:process.env.POST_DELIVERY_GOODS_RETURNS_ENABLED==='true'?preparePostDeliveryGoodsReturn:undefined,
   policy:()=>readExceptionCasePolicy(db),phase:casePhase,index:(input:any)=>exceptionCaseIndexOperation(db,input),
   authorizeStaff:async(actor:any,_order:Row,mode:string,amount:number)=>mode==='FINANCIAL'?authority.financial(actor,amount):mode==='OPERATE'?authority.operate(actor):authority.read(actor),
   verifyVoucher:async(order:Row,row:Row)=>{

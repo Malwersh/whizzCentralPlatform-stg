@@ -13,3 +13,24 @@ test('options require live staff permission, branch ownership fences and final v
  await assert.rejects(service(f.ctx,owner,'GET',input),/PERMISSION_REQUIRED/);await assert.rejects(service(f.ctx,staff('reader','operations'),'GET',input),/PERMISSION_REQUIRED/);assert.equal(reads,0);
  const result=await service(f.ctx,editor(),'GET',input);assert.deepEqual(result,{options:[],businessId:'branch'});assert.equal(reads,2);assert(f.commands.at(-1).input.TransactItems.every(t=>t.ConditionCheck));f.break();await assert.rejects(service(f.ctx,editor(),'GET',input),/VERSION_OR_STATE/);
 });
+
+test('goods candidates expose a real monetary basis and explain non-eligibility', async () => {
+ const base = {businessId:'branch', title:'عرض', version:2, status:'active',
+  validFrom:'2026-12-01T00:00:00Z', validTo:'2027-01-01T00:00:00Z',
+  usage_limit:10, type:'fixedAmount', value:500};
+ const items = [
+  {...base,discountId:'fixed'},
+  {...base,discountId:'expired',validTo:'2026-12-05T00:00:00Z'},
+  {...base,discountId:'uncapped',usage_limit:null},
+  {...base,discountId:'delivery',type:'freeDelivery'},
+ ];
+ const rows = await load({send:async command=>({Items:
+  command.input.TableName==='WhizzMerchants_Discounts'?items:[]})},
+  'branch',undefined,{goodsOnly:true,now:'2026-12-15T00:00:00.000Z'});
+ const byId = Object.fromEntries(rows.map(row=>[row.id,row]));
+ assert.equal(byId.fixed.exampleBasisIqd,500);
+ assert.equal(byId.fixed.fundingError,null);
+ assert.equal(byId.expired.fundingError,'COMMERCIAL_PERIOD_EXPIRED');
+ assert.equal(byId.uncapped.fundingError,'FUNDING_TOTAL_USAGE_LIMIT_REQUIRED');
+ assert.equal(byId.delivery.fundingError,'FUNDING_GOODS_CAMPAIGN_REQUIRED');
+});

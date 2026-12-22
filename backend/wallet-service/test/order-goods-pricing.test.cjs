@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const {GetCommand}=require('@aws-sdk/lib-dynamodb');
-const {createStagingOrderGoodsPricing:create}=require('../dist/orderGoodsPricing');
+const {createStagingOrderGoodsPricing:create,planCappedUnitDiscount}=require('../dist/orderGoodsPricing');
 const {parseIqd:m,formatIqd}=require('../dist/money');
 function product(productId='p1',price=2500){return {productId,businessId:'branch1',name:'منتج',description:'',price,categoryId:'cat1',isAvailable:true,updatedAt:'same-time'};}
 function selection(items=[{productId:'p1',quantity:2}]){return {branchId:'branch1',items};}
@@ -169,4 +169,25 @@ test('without a restaurant limit the customer can select eight units and pays fo
  assert.deepEqual(out.goodsGross, m('6000'));
  assert.deepEqual(out.lines[0].optionSummary, ['Sides: بيبسي × 8']);
  await rejects(reader.price(selection(items(41))), 'INVALID_GOODS_SELECTION');
+});
+
+
+test('capped unit discounts rank by actual saving, ignore paid options, and break ties by line identity',()=>{
+ const line=(productId,lineId,unitPrice,quantity,optionCharge=0)=>({
+  productId,lineId,quantity,unitPrice:m(unitPrice),optionPrices:[{unitChargeMinor:Number(optionCharge)*1000}],
+ });
+ const lines=[line('p1','b','1700',2),line('p1','a','1700',1),line('p2','options','5000',2,4500),
+  line('other','not-eligible','5000',2)];
+ const offer={type:'fixedAmount',calculationMode:'perItem',applicability:'specificItems',applicable_item_ids:['p1','p2'],
+  value:2000,maxDiscountAmount:2600,unitDiscount:{version:1,maxUnits:2}};
+ const result=planCappedUnitDiscount({lines},offer);
+ assert.equal(result.amount,2500000);
+ assert.deepEqual(result.weights,[
+  {lineId:'a',unitWeightMinor:1500000,eligibleUnits:{firstUnit:1,quantity:1}},
+  {lineId:'b',unitWeightMinor:1500000,eligibleUnits:{firstUnit:1,quantity:1}},
+ ]);
+ assert.deepEqual(planCappedUnitDiscount({lines:[...lines].reverse()},offer),result);
+ const options=planCappedUnitDiscount({lines:[lines[2]]},offer);
+ assert.equal(options.amount,1000000);
+ assert.equal(options.weights[0].unitWeightMinor,500000);
 });

@@ -23,6 +23,26 @@ export class QuoteOrderError extends Error {
 }
 const fail = (code: QuoteOrderError['code']): never => { throw new QuoteOrderError(code); };
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+function matchesOrderGoods(order: Row, allocation: Row): boolean {
+  const gift = order.commercialPricing?.merchantGift;
+  const discount = allocation.merchantGoodsDiscount.minorAmount + allocation.platformGoodsDiscount.minorAmount;
+  if (gift === undefined) return order.pricing.goodsSubtotal === allocation.goodsGross.minorAmount &&
+    order.pricing.discount === discount;
+  const line = gift?.line;
+  const reference = line?.referenceMinor;
+  const allocationGroups = order.commercialPricing?.goodsDiscountAllocation?.groups;
+  const giftUnits = Array.isArray(allocationGroups) ? allocationGroups.filter((unit: Row) => unit.lineId === line?.lineId) : [];
+  const orderGifts = Array.isArray(order.items) ? order.items.filter((item: Row) => item.benefitKind === 'MERCHANT_GIFT') : [];
+  const unit = giftUnits[0];
+  return order.financialSnapshot.schemaVersion === 3 && quoteEntityIdValid(line?.itemId) &&
+    line.lineId === 'GIFT#' + line.itemId && line.quantity === 1 && line.unitPrice === 0 && line.netMinor === 0 &&
+    Number.isSafeInteger(reference) && reference > 0 && reference % 1000 === 0 &&
+    orderGifts.length === 1 && quoteCanonical(orderGifts[0]) === quoteCanonical(line) &&
+    giftUnits.length === 1 && unit.firstUnit === 1 && unit.quantity === 1 && unit.customerIqd === 0 &&
+    unit.platformIqd === 0 && unit.grossIqd === reference / 1000 && unit.merchantIqd === reference / 1000 &&
+    allocation.merchantGoodsDiscount.minorAmount === reference && allocation.platformGoodsDiscount.minorAmount === 0 &&
+    order.pricing.goodsSubtotal === allocation.goodsGross.minorAmount - reference && order.pricing.discount === 0;
+}
 export function orderIdFor(userId: string, requestId: string): string {
   const h = quoteHash(['DELIVERY_QUOTE_ORDER_V1', userId, requestId]);
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
@@ -187,8 +207,8 @@ export function createStagingQuoteOrder(options: { db: DB; authenticateCustomer:
           if(quoteCanonical(rebuilt)!==quoteCanonical(order.financialSnapshot)||rebuilt.order.orderId!==orderId||rebuilt.order.branchId!==row!.branchId||rebuilt.order.merchantId!==order.merchantId||rebuilt.order.confirmedCustomerTotal.minorAmount!==order.pricing?.total||readMoney(deliveryFunding.allocation.referenceFee).minorAmount!==fee.minorAmount)return fail('INVALID_QUOTE_ORDER');
           const a=rebuilt.order.allocation;
           if(quoteCanonical(rebuilt.order.branchPoint)!==quoteCanonical(row!.binding.origin)||quoteCanonical(rebuilt.order.customerPoint)!==quoteCanonical(row!.binding.destination)||
-             order.pricing.goodsSubtotal!==a.goodsGross.minorAmount||order.pricing.serviceFee!==a.serviceFee.minorAmount||order.pricing.tip!==a.driverTip.minorAmount||
-             order.pricing.discount!==a.merchantGoodsDiscount.minorAmount+a.platformGoodsDiscount.minorAmount||order.pricing.packagingFee!==0||order.pricing.tax!==0||order.pricing.rounding!==0)return fail('INVALID_QUOTE_ORDER');
+             !matchesOrderGoods(order,a)||order.pricing.serviceFee!==a.serviceFee.minorAmount||order.pricing.tip!==a.driverTip.minorAmount||
+             order.pricing.packagingFee!==0||order.pricing.tax!==0||order.pricing.rounding!==0)return fail('INVALID_QUOTE_ORDER');
           finalFee=readMoney(deliveryFunding.allocation.customerFee);
           const writes=operations.filter(o=>o.Put).map(o=>o.Put!);
           const validateFunding=(funding:Row):boolean=>{
@@ -207,7 +227,7 @@ export function createStagingQuoteOrder(options: { db: DB; authenticateCustomer:
           if(order.financialSnapshot.schemaVersion!==3&&platformMinor&&(!writes.some(o=>o.TableName===tables.holds&&o.Item?.orderId===orderId&&o.Item?.sk==='DELIVERY_PROMOTION_FUNDING'&&o.Item?.amount===platformMinor/1000&&quoteCanonical(o.Item?.metadata?.policyPin)===quoteCanonical(policyPin))||!operations.some(o=>o.Update?.TableName===tables.wallets&&o.Update.Key?.walletId==='WALLET#PLATFORM')))return fail('INVALID_QUOTE_ORDER');
         }else if(order.financialSnapshot?.schemaVersion===2)return fail('INVALID_QUOTE_ORDER');
         if(order.financialSnapshot?.schemaVersion===3){if(options.enableFullCash!==true)return fail('INVALID_QUOTE_ORDER');const snapshot=verifyFullCashOrderEvidence(order,operations as Row[],deliveryFunding,c.subjectId),a=snapshot.order.allocation;
-          if(quoteCanonical(snapshot.order.branchPoint)!==quoteCanonical(row!.binding.origin)||quoteCanonical(snapshot.order.customerPoint)!==quoteCanonical(row!.binding.destination)||order.pricing.goodsSubtotal!==a.goodsGross.minorAmount||order.pricing.serviceFee!==a.serviceFee.minorAmount||order.pricing.tip!==a.driverTip.minorAmount||order.pricing.discount!==a.merchantGoodsDiscount.minorAmount+a.platformGoodsDiscount.minorAmount||order.pricing.packagingFee!==0||order.pricing.tax!==0||order.pricing.rounding!==0)return fail('INVALID_QUOTE_ORDER');
+          if(quoteCanonical(snapshot.order.branchPoint)!==quoteCanonical(row!.binding.origin)||quoteCanonical(snapshot.order.customerPoint)!==quoteCanonical(row!.binding.destination)||!matchesOrderGoods(order,a)||order.pricing.serviceFee!==a.serviceFee.minorAmount||order.pricing.tip!==a.driverTip.minorAmount||order.pricing.packagingFee!==0||order.pricing.tax!==0||order.pricing.rounding!==0)return fail('INVALID_QUOTE_ORDER');
         }
         if (order.PK !== orderKey.PK || order.SK !== 'META' || order.orderId !== orderId || order.userId !== c.userId ||
             order.userSub !== c.subjectId || order.storeId !== row!.branchId || order.isGuestOrder !== false ||

@@ -506,7 +506,7 @@ class SimplifiedCampaignManager {
         }
         const activeElement = document.getElementById('campaigns-active') || document.getElementById('activeCampaigns');
         if (activeElement) {
-            const activeCount = this.campaigns.filter(c => (c.status === 'active' || c.isActive === true)).length;
+            const activeCount = this.campaigns.filter(c => window.PromotionsUI.isCurrentlyActive(c)).length;
             activeElement.textContent = activeCount;
         }
     }

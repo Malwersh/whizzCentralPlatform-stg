@@ -1667,10 +1667,10 @@
     <!-- Include centralized ModalManager for modals/toasts -->
     <script src="../js/core/ModalManager.js"></script>
     <!-- Simplified Campaign Management -->
-    <script src="../promotions-feedback.js?v=20261017-ar1"></script>
+    <script src="../promotions-feedback.js?v=offers-studio1"></script>
     <script src="../campaign-region-picker.js?v=20261017-ar1"></script>
     <script src="../campaign-image.js?v=20261030-gif2"></script>
-<script src="../simplified-campaign-manager.js?v=independent-campaign-20261020"></script>
+<script src="../simplified-campaign-manager.js?v=offers-studio1"></script>
 
     <!-- Modal script -->
     <script>
@@ -1945,7 +1945,7 @@
     // Update merchant discount statistics
     function updateMerchantDiscountStats() {
         const total = merchantDiscounts.length;
-        const active = merchantDiscounts.filter(d => (d.status || '').toLowerCase() === 'active').length;
+        const active = merchantDiscounts.filter(d => window.PromotionsUI.isCurrentlyActive(d)).length;
 
         const totalEl = document.getElementById('discounts-total') || document.getElementById('totalMerchantDiscounts');
         const activeEl = document.getElementById('discounts-active') || document.getElementById('activeMerchantDiscounts');
@@ -2640,7 +2640,7 @@
             // Placeholder functions for edit/delete actions
         </script>
 <script src="../home-slideshow.js?v=20261030-gif2"></script>
-<script src="../commercial-funding-picker.js?v=76"></script><script src="../commercial-management.js?v=20261025-timeout1"></script>
+<script src="../commercial-funding-picker.js?v=offers-studio1"></script><script src="../commercial-management.js?v=offers-studio1"></script>
 <script src="../commercial-platform-notices.js?v=81"></script>
 <section id="platform-benefits-admin" class="card" dir="rtl" style="margin:24px 0;padding:24px" aria-label="مزايا الزبائن من المنصة"></section>
 <script src="../platform-benefits-admin.js?v=20261020-benefits2"></script>

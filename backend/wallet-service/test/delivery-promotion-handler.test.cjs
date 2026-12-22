@@ -17,6 +17,39 @@ test('actual handler previews chosen fee without writes then commits original cu
  const retry=await f.invoke(patch);assert.equal(retry.statusCode,200,JSON.stringify(retry.json));assert.equal(retry.json.replayed,true);
  assert.equal(get(f,'DELIVERY_BUDGET#delivery','VERSION#1').merchantReserved,1500000);
 });
+test('invoice alternatives compare the delivery threshold after goods savings and bind consent to the winner',async()=>{
+ const f=await setup();
+ f.enableDeliveryPromotions('MERCHANT','ALL','2500');
+ const discount=(discountId,value)=>({discountId,businessId:'b1',version:1,status:'active',
+  type:'fixedAmount',value,usage_count:0,usage_limit:2,
+  valid_from:'2026-10-01T00:00:00.000Z',valid_to:'2026-11-01T00:00:00.000Z'});
+ const preview={action:'preview_commercial'};
+ const base=await f.invoke(preview);
+ assert.equal(base.statusCode,200,JSON.stringify(base.json));
+ f.discountRow=discount('large',1500);
+ const large=await f.invoke({...preview,discountId:'large'});
+ assert.equal(large.statusCode,200,JSON.stringify(large.json));
+ f.discountRow=discount('combined',1000);
+ const best=await f.invoke({...preview,discountId:'combined'});
+ assert.equal(best.statusCode,200,JSON.stringify(best.json));
+ assert.equal(base.json.commercial.customerTotal.minorAmount,5500000);
+ assert.equal(large.json.commercial.customerTotal.minorAmount,5500000);
+ assert.equal(large.json.commercial.deliveryFee.minorAmount,3000000);
+ assert.equal(best.json.commercial.customerTotal.minorAmount,4500000);
+ assert.equal(best.json.commercial.deliveryFee.minorAmount,1500000);
+ assert.equal(best.json.commercial.discountLines[0].savingsFils,1000000);
+ assert.equal(f.discountRow.usage_count,0);
+ assert.equal(get(f,'DELIVERY_BUDGET#delivery','VERSION#1').merchantReserved,0);
+ const selected={discountId:'combined',discount:1000};
+ const wrong=await f.invoke({...selected,commercialConsent:consent(large)});
+ assert.equal(wrong.statusCode,409,JSON.stringify(wrong.json));
+ assert.equal(f.orders.size,0);
+ const order=await f.invoke({...selected,commercialConsent:consent(best)});
+ assert.equal(order.statusCode,201,JSON.stringify(order.json));
+ assert.equal(order.json.order.pricing.total,4500000);
+ assert.equal(f.discountRow.usage_count,1);
+ assert.equal(get(f,'DELIVERY_BUDGET#delivery','VERSION#1').merchantReserved,1500000);
+});
 test('actual handler platform-funded delivery reserves cash once with the order',async()=>{
  const f=await setup();f.enableDeliveryPromotions('PLATFORM');const p=await f.invoke({action:'preview_commercial'});
  assert.equal(p.statusCode,200,JSON.stringify(p.json));const r=await f.invoke({commercialConsent:consent(p)});assert.equal(r.statusCode,201,JSON.stringify(r.json));

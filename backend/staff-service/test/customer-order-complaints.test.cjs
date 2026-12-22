@@ -24,7 +24,27 @@ test('decision, voucher proof, closure, acknowledgement and appeal reopen the sa
 test('appeal expires from acknowledged decision, not original order date',async()=>{const f=fixture();await f.open();f.staff();await f.app.execute(f.req('CLAIM',{reason:'تولي مراجعة الشكوى الآن'}));await f.app.execute(f.req('DECIDE',{outcome:'UNDETERMINED',reason:'لم تتوفر أدلة كافية للقرار',publicReason:'الأدلة الحالية لا تكفي للحسم',evidenceIds:[f.row().evidence[0].id],allocations:[],remedyAmountIqd:0}));f.actor({kind:'CUSTOMER',subjectId:'customer'});const decisionId=f.row().decisions[0].decisionId;f.advance(5*86400000);await f.app.execute(f.req('ACK_DECISION',{decisionId}));f.advance(4*86400000);await assert.rejects(f.app.execute(f.req('APPEAL',{decisionId,reason:'أرغب في إعادة مراجعة القرار'})),/APPEAL_UNAVAILABLE/);});
 test('owner can release the case for another operator without extending the original review deadline',async()=>{const f=fixture();await f.open();const due=f.row().activePhase.escalationDueAt;f.staff();await f.app.execute(f.req('CLAIM',{reason:'تولي متابعة شكوى الزبون'}));await f.app.execute(f.req('RELEASE',{reason:'تسليم المتابعة للمناوبة التالية'}));assert.equal(f.row().ownerId,null);f.actor({kind:'STAFF',subjectId:'other'});await f.app.execute(f.req('CLAIM',{reason:'بدء متابعة المناوبة التالية'}));assert.equal(f.row().ownerId,'other');assert.equal(f.row().activePhase.escalationDueAt,due);});
 
-test('staff complaint update and privacy-safe notification commit together and replay creates none',async()=>{const f=fixture();await f.open();f.staff();await f.app.execute(f.req('CLAIM',{reason:'تولي مراجعة الشكوى الآن'}));const req=f.req('REQUEST_INFO',{reason:'يرجى إرسال تفاصيل إضافية للشكوى'});await f.app.execute(req);const ops=f.writes.at(-1),notice=ops.find(x=>x.Put?.TableName==='staging-WalletNotifications').Put;assert.equal(notice.Item.driverId,'customer');assert.equal(notice.Item.type,'order_complaint_updated');assert.equal(notice.Item.orderId,'o');assert.equal(notice.Item.sessionId,f.row().supportSessionId);assert.equal(notice.Item.caseVersion,f.row().version);assert(!notice.Item.body.includes(req.reason));const count=f.writes.length;assert.equal((await f.app.execute(req)).replayed,true);assert.equal(f.writes.length,count);});
+test('staff complaint update and privacy-safe notification commit together and replay creates none',async()=>{const f=fixture();await f.open();f.staff();await f.app.execute(f.req('CLAIM',{reason:'تولي مراجعة الشكوى الآن'}));const req=f.req('REQUEST_INFO',{reason:'تعليل داخلي بخصوص مصدر التحصيل',publicRequest:'يرجى إرسال تفاصيل إضافية للشكوى'});await f.app.execute(req);const ops=f.writes.at(-1),notice=ops.find(x=>x.Put?.TableName==='staging-WalletNotifications').Put;assert.equal(notice.Item.driverId,'customer');assert.equal(notice.Item.type,'order_complaint_updated');assert.equal(notice.Item.orderId,'o');assert.equal(notice.Item.sessionId,f.row().supportSessionId);assert.equal(notice.Item.caseVersion,f.row().version);assert.equal(notice.Item.body,req.publicRequest);
+assert(!JSON.stringify(notice.Item).includes(req.reason));
+f.actor({kind:'CUSTOMER',subjectId:'customer'});
+const view=await f.app.execute({orderId:'o',action:'READ'});
+assert.equal(view.customerRequest.text,req.publicRequest);
+assert(!JSON.stringify(view).includes(req.reason));
+f.staff();const count=f.writes.length;assert.equal((await f.app.execute(req)).replayed,true);assert.equal(f.writes.length,count);});
+test('request without public wording uses a generic customer message and retains internal reasoning for staff',async()=>{
+ const f=fixture();await f.open();f.staff();
+ await f.app.execute(f.req('CLAIM',{reason:'تولي متابعة الشكوى'}));
+ const reason='تعليل خاص لا يُعرض للزبون';
+ await f.app.execute(f.req('REQUEST_INFO',{reason}));
+ const notice=f.writes.at(-1).find(op=>op.Put?.TableName==='staging-WalletNotifications').Put.Item;
+ assert.equal(notice.body,'يرجى إضافة تفاصيل عن المشكلة في صفحة الشكوى.');
+ assert(!JSON.stringify(notice).includes(reason));
+ assert.equal(f.row().customerRequest.internalReason,reason);
+ f.actor({kind:'CUSTOMER',subjectId:'customer'});
+ const view=await f.app.execute({orderId:'o',action:'READ'});
+ assert.equal(view.customerRequest.text,notice.body);
+ assert(!JSON.stringify(view).includes(reason));
+});
 test('authority race prevents both complaint transition and notice',async()=>{const f=fixture();await f.open();f.staff();await f.app.execute(f.req('CLAIM',{reason:'تولي مراجعة الشكوى الآن'}));const count=f.writes.length;f.race(()=>f.put('WizzUser_users_staging',{userId:'customer'},{userId:'customer',cognitoSub:'customer',isActive:false}));await assert.rejects(f.app.execute(f.req('REQUEST_INFO',{reason:'يرجى توضيح تفاصيل الشكوى الآن'})));assert.equal(f.writes.length,count);assert.notEqual(f.row().state,'WAITING_CUSTOMER');});
 
 test('storage failure cannot add evidence or change its temporary metadata',async()=>{

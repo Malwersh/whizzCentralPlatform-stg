@@ -14,7 +14,7 @@ const idPattern = /^[a-f0-9-]{36}$/i;
 const digest = value => createHash('sha256').update(value).digest('hex');
 
 function projectOrder(order, type, orderId, businessId) {
-  const fields = ['orderNumber', 'storeOrderNumber', 'createdAt', 'confirmedAt', 'estimatedReadyAt', 'status', 'notes'];
+  const fields = ['orderNumber', 'createdAt', 'confirmedAt', 'estimatedReadyAt', 'status', 'notes'];
   if (type === 'customer') fields.push(
     'totalAmount', 'deliveryFee', 'paymentMethod', 'paymentStatus', 'subtotal',
     'discount_legacy', 'serviceFee_legacy', 'tip_legacy', 'packagingFee_legacy', 'tax_legacy',

@@ -7,6 +7,7 @@ import {financialDispatchTables} from './walletBindings';
 import {verifyGoodsPromotionExposure} from './goodsPromotionExposure';
 import {codIntegrationEvent} from './codIntegrationEvent';
 import {createStagingDeliveryCampaignBudget} from './deliveryCampaignBudget';
+import {resolveGoodsCampaignBudget} from './goodsCampaignBudget';
 import { DynamoDBDocumentClient, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { codCollectedPaymentFields } from './codCompletion';
 import { verifyFullCashAssignment } from './fullCashOffer';
@@ -154,6 +155,8 @@ export function createFullCashCompletion(options: {
         !equal(budget.platformGoodsFunding, a.platformGoodsDiscountFunding)) return fail('FULL_CASH_BUDGET_COMMITMENT_REQUIRED');
     if(!equal(budget.cashRounding??null,order.commercialPricing?.cashRounding??null))return fail('CASH_ROUNDING_SETTLEMENT_MISMATCH');
     if(a.platformGoodsDiscountFunding.minorAmount>0){verifyGoodsPromotionExposure(budget.goodsExposure,a.platformGoodsDiscountFunding);if(!equal(budget.goodsExposure,order.commercialPricing?.funding?.exposure))return fail('FULL_CASH_BUDGET_COMMITMENT_REQUIRED');}
+    operations.push(...await resolveGoodsCampaignBudget(db,budget.campaignBudget,
+      order.commercialPricing?.funding?.campaignBudget,branchId,'CONSUME',timestamp,undefined,{orderId}));
     operations.push(set(T.holds, budgetKey, budget, { status: 'CONSUMED', operationId, consumedAt: timestamp }),
       set(T.holds, holdKey, hold, { status: H ? 'SETTLED' : 'NOT_REQUIRED', settlementOperationId: operationId, settledAt: timestamp }));
     if(H){const lcKey={operationId:hold.holdId},lc=await strongGet(db,T.lifecycle,lcKey);if(!lc||lc.kind!=='FULL_CASH_HOLD'||lc.financialSchemaVersion!==4||lc.orderId!==orderId||lc.status!=='FULL_CASH_PENDING_COMPLETION'||lc.amount!==H||lc.walletId!==driverId)return fail();operations.push(set(T.lifecycle,lcKey,lc,{status:'COMPLETED',action:'NONE',updatedAt:timestamp,lastError:null,settlementOperationId:operationId}));}

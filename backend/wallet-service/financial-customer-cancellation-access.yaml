@@ -38,6 +38,42 @@ Resources:
             Condition:
               ForAllValues:StringLike:
                 dynamodb:LeadingKeys: ['DELIVERY_RESERVATION#*', 'DELIVERY_BUDGET#*', 'DELIVERY_USAGE#*']
+          - Sid: ReleaseSelfFundedGoodsAllocation
+            Effect: Allow
+            Action: [dynamodb:GetItem, dynamodb:PutItem]
+            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/staging-MerchantPlatform
+            Condition:
+              ForAllValues:StringLike:
+                dynamodb:LeadingKeys: ['GOODS_CAMPAIGN_BUDGET#SELF#*']
+          - Sid: ReleaseSharedGoodsAllocation
+            Effect: Allow
+            Action: [dynamodb:GetItem, dynamodb:PutItem]
+            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/staging-PlatformStaff
+            Condition:
+              ForAllValues:StringLike:
+                dynamodb:LeadingKeys: ['GOODS_CAMPAIGN_BUDGET#*']
+          - Sid: ReadOfferSpendingDelegationBalance
+            Effect: Allow
+            Action: dynamodb:GetItem
+            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/staging-MerchantPlatform
+            Condition:
+              StringEquals:
+                dynamodb:Select: SPECIFIC_ATTRIBUTES
+              ForAllValues:StringLike:
+                dynamodb:LeadingKeys: ['PERSON#*']
+              ForAllValues:StringEquals:
+                dynamodb:Attributes: [pk, sk, version, ownerId, subjectId, committedIqd]
+          - Sid: ReleaseOfferSpendingDelegation
+            Effect: Allow
+            Action: dynamodb:UpdateItem
+            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/staging-MerchantPlatform
+            Condition:
+              StringEquals:
+                dynamodb:ReturnValues: NONE
+              ForAllValues:StringLike:
+                dynamodb:LeadingKeys: ['PERSON#*']
+              ForAllValues:StringEquals:
+                dynamodb:Attributes: [pk, sk, version, ownerId, subjectId, committedIqd]
           - Effect: Allow
             Action: [dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:ConditionCheckItem]
             Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/staging-Wallets

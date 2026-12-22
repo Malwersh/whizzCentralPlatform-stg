@@ -17,8 +17,9 @@ async function setup(mode='REQUIRED',free=false,{cashDenomination=false,producti
  f.journey=new Map();
  f.inventory=new Map();
  f.extraPut=p=>{if(p.TableName==='staging-MerchantPlatform'&&p.Item.sk?.startsWith('INVENTORY_RESERVATION#')){f.inventory.set(p.Item.pk+'|'+p.Item.sk,structuredClone(p.Item));return true;}if(p.TableName!=='staging-WizzOfferJourney')return false;f.journey.set(p.Item.pk+'|'+p.Item.sk,structuredClone(p.Item));return true;};
+ const getPromo=key=>f.promoRows?.get(key.discountId)??f.promoRow;
  f.extraLookup=(table,key)=>table==='staging-MerchantPlatform'&&key?.sk?.startsWith('INVENTORY_RESERVATION#')?(f.inventory.get(key.pk+'|'+key.sk)??null):table==='staging-WizzOfferJourney'?f.journey.get(key.pk+'|'+key.sk):table==='WhizzMerchants_Products'?f.products.get(key.productId):table==='WhizzMerchants_Categories'?f.category:
-  table==='WhizzMerchants_Discounts'?f.discountRow:table==='WizzCentral_Platform_Discounts'?f.promoRow:(f.commercialRecords?.get(table+'|'+JSON.stringify(key))??(table==='staging-PlatformStaff'&&key?.pk==='OPERATIONAL_SETTINGS#CASH_ROUNDING'?null:undefined));
+  table==='WhizzMerchants_Discounts'?f.discountRow:table==='WizzCentral_Platform_Discounts'?getPromo(key):(f.commercialRecords?.get(table+'|'+JSON.stringify(key))??(table==='staging-PlatformStaff'&&key?.pk==='OPERATIONAL_SETTINGS#CASH_ROUNDING'?null:undefined));
  f.extraUpdate=u=>{const row=f.extraLookup(u.TableName,u.Key);for(const field of u.UpdateExpression.slice(4).split(', ')){
   const [n,v]=field.split('=');const name=n.trim(),value=v.trim();row[u.ExpressionAttributeNames[name]||name]=u.ExpressionAttributeValues[value];}
   f.discountUpdates=(f.discountUpdates||0)+1;};
@@ -40,7 +41,7 @@ async function setup(mode='REQUIRED',free=false,{cashDenomination=false,producti
   }
   if(table==='WizzCentral_Platform_Discounts'){
    if(c.input.IndexName)return {Items:f.promoRow?[f.promoRow]:[]};
-   return {Item:f.promoRow};
+   return {Item:getPromo(c.input.Key)};
   }
 if(c instanceof sdk.QueryCommand&&table==='WizzOrders'){f.orderQueries++;return {Items:[...f.orders.values()]};}return f.db.send(c);}};
  const env={...require('./finance-rollout-fixture.cjs').scopeEnv({orders:[{orderId:require('./finance-rollout-fixture.cjs').orderId(),branchId:'b1',customerSubjectId:'sub1'}]}),USERS_TABLE:'WizzUser_users_staging',USER_POOL_ID:'us-east-1_TpyyrVkEE',USER_POOL_CLIENT_ID:'staging-client',AWS_REGION:'us-east-1',DELIVERY_QUOTE_MODE:mode};
@@ -71,7 +72,9 @@ if(c instanceof sdk.QueryCommand&&table==='WizzOrders'){f.orderQueries++;return 
   return shared[name]=module.exports;
  }
  const modules={
+  './commercial-review':require(path.join(path.dirname(handlerPath),'commercial-review')),
   './point-invoice-321':require(path.join(path.dirname(handlerPath),'point-invoice-321')),
+  './store-order-number':require(path.join(path.dirname(handlerPath),'store-order-number')),
   './checkout-pricing-reads':require('../../../../../wizzuser-stg/backend/src/functions/create-order/checkout-pricing-reads'),
   '../shared/branch-minimum-order':loadShared('branch-minimum-order'),
   '../shared/discount-contract':loadShared('discount-contract'),
@@ -116,12 +119,12 @@ if(c instanceof sdk.QueryCommand&&table==='WizzOrders'){f.orderQueries++;return 
   }return false;};
   f.env.COMMERCIAL_PRICING_MODE='REQUIRED';
  };
- f.enableDeliveryPromotions=(funding='MERCHANT',audience='ALL')=>{
+ f.enableDeliveryPromotions=(funding='MERCHANT',audience='ALL',minimumGoods='0')=>{
   f.enableCommercial();
   const {parseIqd:m}=require('../../dist/money');
   const policy=structuredClone(require('./delivery-promotion-fixture.cjs').fixture().policy);
   Object.assign(policy,{id:'delivery',merchantId:'org1',branchId:'b1',origin:funding,funding:{kind:funding},effectiveFrom:'2026-10-01T00:00:00.000Z'});
-  policy.eligibility.minimumGoods=m('0');policy.eligibility.audience=audience;
+  policy.eligibility.minimumGoods=m(minimumGoods);policy.eligibility.audience=audience;
   Object.assign(policy.limits,{merchantPerOrder:m(funding==='MERCHANT'?'5000':'0'),merchantBudget:m(funding==='MERCHANT'?'100000':'0'),platformPerOrder:m(funding==='PLATFORM'?'5000':'0'),platformBudget:m(funding==='PLATFORM'?'100000':'0')});
   const hash=require('../../dist/deliveryFundingPolicy').readDeliveryFundingPolicy(policy).termsHash;
   const put=(table,key,row)=>f.commercialRecords.set(table+'|'+JSON.stringify(key),structuredClone({...key,...row}));

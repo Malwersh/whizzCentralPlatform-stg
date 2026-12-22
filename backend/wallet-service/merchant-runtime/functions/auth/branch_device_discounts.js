@@ -4,7 +4,7 @@ const {createHash,randomUUID}=require('node:crypto');
 const {versioned}=require('../shared/campaign-version');
 const {patchTerms}=require('../shared/discount-contract');
 const D='WhizzMerchants_Discounts',T='staging-MerchantPlatform';
-const FIELDS=['discountId','businessId','title','description','type','value','applicability','minimum_order_amount','valid_from','valid_to','status','usage_count','usage_limit','updated_at','created_at','applicable_item_ids','applicable_category_ids','conditional_rule','conditional_parameters','version','fundingPolicyId','fundingPolicyVersion','perCustomerLimit','singleUse','maxDiscountAmount','sharedStopped','legalHold','retentionHold','validFrom','validTo','minimumOrderAmount','usageLimit','usageCount','discountType','discountValue','isActive'];
+const FIELDS=['discountId','businessId','title','description','type','value','applicability','minimum_order_amount','valid_from','valid_to','status','usage_count','usage_limit','updated_at','created_at','applicable_item_ids','applicable_category_ids','conditional_rule','conditional_parameters','version','fundingPolicyId','fundingPolicyVersion','perCustomerLimit','singleUse','maxDiscountAmount','sharedStopped','legalHold','retentionHold','validFrom','validTo','minimumOrderAmount','usageLimit','usageCount','discountType','discountValue','isActive','selfBudgetIqd','requiresSharedFunding'];
 const fail=(code,status=400)=>{throw Object.assign(Error(code),{status});};
 const pick=r=>Object.fromEntries(FIELDS.filter(k=>r[k]!==undefined).map(k=>[k,r[k]]));
 const digest=r=>createHash('sha256').update(JSON.stringify(r)).digest('hex');
@@ -19,7 +19,7 @@ function validate(data){
  if(!Number.isSafeInteger(data.minimum_order_amount)||data.minimum_order_amount<0||data.minimum_order_amount>1000000000)fail('INVALID_DISCOUNT');
  if([data.valid_from,data.valid_to].some(v=>{if(typeof v!=='string'||v.length>30||!Number.isFinite(Date.parse(v)))return true;const day=/^(\d{4})-(\d{2})-(\d{2})T/.exec(v);if(!day)return true;const date=new Date(day[1]+'-'+day[2]+'-'+day[3]+'T00:00:00.000Z');return !Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==v.slice(0,10);})||Date.parse(data.valid_to)<=Date.parse(data.valid_from))fail('INVALID_DISCOUNT');
 }
-function editable(row){try{validate(row);return simple(row);}catch(_){return false;}}
+function editable(row){try{validate(row);return row.campaignGroupId===undefined&&row.status!=='ended'&&simple(row);}catch(_){return false;}}
 function fence(row){
  const names={},values={},parts=[];
  FIELDS.forEach((k,i)=>{const n='#old'+i;names[n]=k;if(row[k]===undefined)parts.push('attribute_not_exists('+n+')');else{values[':old'+i]=row[k];parts.push(n+'=:old'+i);}});
@@ -75,13 +75,25 @@ async function execute(db,{b,d,s,m,authorization,common},input){
  const row=action==='discounts_create'?null:await get(db,D,{discountId:id});
  if(action!=='discounts_create'&&(!row||row.businessId!==b.businessId))fail('DISCOUNT_UNAVAILABLE',404);
  if(row&&(row.legalHold===true||row.retentionHold===true))fail('CAMPAIGN_RETENTION_HOLD',409);
+ if(row?.campaignGroupId!==undefined)fail('MANAGE_FROM_MULTI_BRANCH_CAMPAIGN',409);
+ if(row?.status==='ended')fail('GOODS_CAMPAIGN_ENDED',409);
  if(row&&revision(row)!==input.baseRevision)fail('VERSION_OR_STATE_CONFLICT',409);
  if(row&&!simple(row))fail('DISCOUNT_UNSUPPORTED',409);
+ if(row && (row.selfBudgetIqd!==undefined||row.requiresSharedFunding===true) &&
+    (action==='discounts_update'||action==='discounts_delete'||
+     action==='discounts_status'&&input.active&&row.requiresSharedFunding===true))
+  fail('OWNER_FINANCIAL_AUTHORIZATION_REQUIRED',403);
  if(action==='discounts_status'&&input.active)validate(row);
  if((action==='discounts_create'||action==='discounts_update')&&Date.parse(data.valid_to)<=Date.now()||action==='discounts_status'&&input.active&&Date.parse(row.valid_to)<=Date.now())fail('DISCOUNT_EXPIRED',409);
  let after=action==='discounts_delete'?null:row?{...row,...(data||{}),...(action==='discounts_status'?{status:input.active?'active':'inactive'}:{}),updated_at:now}:{discountId:id,id,businessId:b.businessId,...data,applicability:'allItems',applicable_item_ids:[],applicable_category_ids:[],conditional_rule:null,conditional_parameters:{},usage_limit:null,usage_count:0,status:'inactive',created_at:now,updated_at:now};
  after=after?versioned(row,patchTerms(row,row?{...(data||{}),...(action==='discounts_status'?{status:input.active?'active':'inactive'}:{})}:after,'merchant')):null;
  const locks=require('../shared/shared-discount-lock'),lock=row?await locks.read(db,'MERCHANT',row):null;if(lock){locks.assertChange(lock,row,after);common=[...common,...lock.guards];}
+ if(row?.selfBudgetIqd!==undefined&&action==='discounts_status'&&input.active&&row.status!=='active'){
+  if(lock?.locked || row.fundingPolicyId)fail('OWNER_FINANCIAL_AUTHORIZATION_REQUIRED',403);
+  common=[...common,...await require('../shared/offer-spending-delegation').authorizeActivation(db,{
+   ownerId:b.ownerId,subjectId:s.subjectId,branchId:b.businessId,member:m,row,now:new Date().toISOString(),
+  })];
+ }
  const adopt=!!row&&row.version===undefined;
  const changed=!row||after===null||Object.keys(data||{status:after.status}).some(k=>row[k]!==after[k]);
  let write;

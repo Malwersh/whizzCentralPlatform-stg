@@ -43077,6 +43077,11 @@ function createCustomerCashCase(options) {
     };
     return { facts: f4, guards };
   }
+  function requireCashRefundSource(order, facts, sourceKind) {
+    if (order.status !== "delivered" || !Object.hasOwn(order.commercialPricing ?? {}, "goodsDiscountAllocation")) return;
+    if (sourceKind === "DRIVER_UNSETTLED" && facts.collectedIqd > facts.settledIqd) return;
+    fail18("REFUND_GOODS_RECEIPT_REQUIRED");
+  }
   function view2(c4, row5) {
     return {
       success: true,
@@ -43237,6 +43242,7 @@ function createCustomerCashCase(options) {
         if (c4.actor.kind !== "STAFF") return fail18("CASH_REVIEW_FORBIDDEN");
         const approvalGuards = await options.authorizeStaff(c4.actor, "FINANCIAL", v5.amountIqd);
         guards.push(...approvalGuards);
+        requireCashRefundSource(c4.order, f4, v5.sourceKind);
         let source2;
         if (v5.sourceKind === "DRIVER_UNSETTLED") {
           if (v5.cashboxCode !== null) return fail18("REFUND_SOURCE_INVALID");
@@ -43253,6 +43259,7 @@ function createCustomerCashCase(options) {
       } else if (v5.action === "EXECUTE_CUSTOMER_REFUND") {
         const r4 = row5.refunds.refunds.find((r5) => r5.refundId === v5.refundId);
         if (!r4) return fail18("REFUND_STATE_CONFLICT");
+        requireCashRefundSource(c4.order, f4, r4.source.kind);
         const approvalGuards = row5.refundApprovalGuards?.[v5.refundId];
         if (!Array.isArray(approvalGuards) || !approvalGuards.length || approvalGuards.some((g4) => !g4.ConditionCheck || g4.ConditionCheck.TableName !== "staging-PlatformStaff")) return fail18("CASH_REVIEW_PROOF_REQUIRED");
         guards.push(...approvalGuards);
@@ -43291,7 +43298,7 @@ function createCustomerCashCase(options) {
     row5 = { ...row5, version: row5.version + 1, updatedAt: c4.at };
     if (Buffer.byteLength(JSON.stringify(row5)) > 3e5) return fail18("CASH_REVIEW_LIMIT");
     const receipt = view2(c4, row5), index = await exceptionCaseIndexOperation(db, { caseId: row5.caseId, orderId: v5.orderId, caseKey: KEY, caseType: "CUSTOMER_CASH_REVIEW", state: row5.state, open: row5.state !== "CLOSED", at: c4.at, branchId: c4.order.storeId, dueAt: row5.activePhase.responseDueAt });
-    if (!ops.some((op2) => op2.Update?.TableName === T3.orders)) guards.push(exactCheck(T3.orders, c4.key, c4.order, [.../* @__PURE__ */ new Set([...Object.keys(c4.order), "openPaymentClaimId", "financialOutcome", "cashCollectedAmount"])]));
+    if (!ops.some((op2) => op2.Update?.TableName === T3.orders)) guards.push(exactCheck(T3.orders, c4.key, c4.order, [.../* @__PURE__ */ new Set([...Object.keys(c4.order), "openPaymentClaimId", "financialOutcome", "cashCollectedAmount", "commercialPricing"])]));
     const event = { ...eventKey, kind: "ORDER_EXCEPTION_CASE_EVENT", cashReviewSchemaVersion: 1, financialSchemaVersion: 4, branchId: c4.order.storeId, driverId: c4.order.driverId, caseId: row5.caseId, actorKind: c4.actor.kind, actorId: c4.actor.subjectId, action: v5.action, reason: v5.reason.trim(), createdAt: c4.at, requestDigest: digest, receipt };
     ops.push(index, put4(T3.holds, row5, c4.ck, c4.row), put4(T3.holds, event, eventKey, null), { Put: { TableName: T3.audit, Item: { datePartition: "date#" + c4.at.slice(0, 10).replace(/-/g, ""), sk: c4.at + "#" + v5.idempotencyKey, logId: v5.idempotencyKey, orderId: v5.orderId, caseId: row5.caseId, actorId: c4.actor.subjectId, actorKind: c4.actor.kind, action: v5.action, reason: v5.reason.trim(), createdAt: c4.at }, ConditionExpression: "attribute_not_exists(sk)" } });
     if (!equal(c4.actor, await authenticate())) return fail18("UNAUTHORIZED");
@@ -44071,7 +44078,7 @@ function createFinanceRollout(options) {
 
 // backend/wallet-service/src/customerCashRuntime266.ts
 var CUSTOMER_CASH_ACTIONS = ["customer_cash_case", "driver_cash_case", "staff_cash_case"];
-var SAFE_CODES = ["CASH_ADJUDICATION_INVALID", "CASH_ADJUDICATION_CHANGED", "CASH_ADJUDICATION_BASIS_CHANGED", "CASH_CONTACT_REQUIRED", "CASH_ADJUSTMENT_EXCEEDS_PAYABLE", "FULL_CASH_COMPLETION_CONFLICT", "FULL_CASH_PARTY_UNAVAILABLE", "FULL_CASH_WALLET_UNAVAILABLE", "FULL_CASH_BUDGET_COMMITMENT_REQUIRED", "UNAUTHORIZED", "INVALID_CASH_REVIEW", "CASH_REVIEW_CONFLICT", "CASH_REVIEW_FORBIDDEN", "CASH_REVIEW_PROOF_REQUIRED", "CASH_REVIEW_UNAVAILABLE", "CASH_REVIEW_CLOSED", "CASH_REVIEW_LIMIT", "CASH_REVIEW_MATCHING_REPORTS_REQUIRED", "CASH_REVIEW_REFUNDS_ALREADY_RESERVED", "CASH_REVIEW_NO_SHORTFALL", "CASH_REVIEW_FINANCIAL_ADJUSTMENT_REQUIRED", "REFUND_SOURCE_INVALID", "REFUND_ALREADY_EXISTS", "REFUND_EXCEEDS_COLLECTED", "REFUND_SOURCE_NOT_ELIGIBLE", "REFUND_STATE_CONFLICT", "REFUND_EXECUTION_PROOF_REQUIRED", "REFUND_CUSTODIAN_REQUIRED", "REFUND_SOURCE_PROOF_CHANGED", "REFUND_CUSTOMER_ACK_REQUIRED", "REFUND_RECONCILIATION_REQUIRED", "REFUND_COLLECTION_PROOF_CHANGED", "PAYOUT_CASHBOX_UNAVAILABLE", "PAYOUT_CASH_CUSTODIAN_REQUIRED", "PAYOUT_CASH_OPENING_REQUIRED", "PAYOUT_CASH_INSUFFICIENT", "PAYOUT_CASH_COUNT_UNRESOLVED", "PAYOUT_CASH_BALANCE_PROOF_INVALID", "EXCEPTION_PERMISSION_REQUIRED", "EXCEPTION_EMPLOYEE_UNAVAILABLE", "EXCEPTION_APPROVAL_LIMIT", "EXCEPTION_CASE_POLICY_UNAVAILABLE", "FINANCE_ROLLOUT_NOT_CONFIGURED", "FINANCE_ROLLOUT_OUT_OF_SCOPE", "FINANCE_ROLLOUT_ADMISSION_CLOSED", "FINANCIAL_DISPATCH_DISABLED"];
+var SAFE_CODES = ["CASH_ADJUDICATION_INVALID", "CASH_ADJUDICATION_CHANGED", "CASH_ADJUDICATION_BASIS_CHANGED", "CASH_CONTACT_REQUIRED", "CASH_ADJUSTMENT_EXCEEDS_PAYABLE", "FULL_CASH_COMPLETION_CONFLICT", "FULL_CASH_PARTY_UNAVAILABLE", "FULL_CASH_WALLET_UNAVAILABLE", "FULL_CASH_BUDGET_COMMITMENT_REQUIRED", "UNAUTHORIZED", "INVALID_CASH_REVIEW", "CASH_REVIEW_CONFLICT", "CASH_REVIEW_FORBIDDEN", "CASH_REVIEW_PROOF_REQUIRED", "CASH_REVIEW_UNAVAILABLE", "CASH_REVIEW_CLOSED", "CASH_REVIEW_LIMIT", "CASH_REVIEW_MATCHING_REPORTS_REQUIRED", "CASH_REVIEW_REFUNDS_ALREADY_RESERVED", "CASH_REVIEW_NO_SHORTFALL", "CASH_REVIEW_FINANCIAL_ADJUSTMENT_REQUIRED", "REFUND_GOODS_RECEIPT_REQUIRED", "REFUND_SOURCE_INVALID", "REFUND_ALREADY_EXISTS", "REFUND_EXCEEDS_COLLECTED", "REFUND_SOURCE_NOT_ELIGIBLE", "REFUND_STATE_CONFLICT", "REFUND_EXECUTION_PROOF_REQUIRED", "REFUND_CUSTODIAN_REQUIRED", "REFUND_SOURCE_PROOF_CHANGED", "REFUND_CUSTOMER_ACK_REQUIRED", "REFUND_RECONCILIATION_REQUIRED", "REFUND_COLLECTION_PROOF_CHANGED", "PAYOUT_CASHBOX_UNAVAILABLE", "PAYOUT_CASH_CUSTODIAN_REQUIRED", "PAYOUT_CASH_OPENING_REQUIRED", "PAYOUT_CASH_INSUFFICIENT", "PAYOUT_CASH_COUNT_UNRESOLVED", "PAYOUT_CASH_BALANCE_PROOF_INVALID", "EXCEPTION_PERMISSION_REQUIRED", "EXCEPTION_EMPLOYEE_UNAVAILABLE", "EXCEPTION_APPROVAL_LIMIT", "EXCEPTION_CASE_POLICY_UNAVAILABLE", "FINANCE_ROLLOUT_NOT_CONFIGURED", "FINANCE_ROLLOUT_OUT_OF_SCOPE", "FINANCE_ROLLOUT_ADMISSION_CLOSED", "FINANCIAL_DISPATCH_DISABLED"];
 async function customerCashAcceptanceHandler(event) {
   try {
     if (process.env.FINANCIAL_DISPATCH_MODE !== "REQUIRED" || process.env.FINANCIAL_SETTLEMENT_MODEL !== "FULL_CASH_AT_DELIVERY_V1" || (process.env.STAGE ?? process.env.ENVIRONMENT) !== "staging" || process.env.AWS_REGION !== "us-east-1") throw Error("FINANCIAL_DISPATCH_DISABLED");

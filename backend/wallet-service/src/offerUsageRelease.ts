@@ -35,11 +35,14 @@ export async function prepareOfferUsageRelease(db:{send:(command:any)=>Promise<a
  if(proof.campaign){
   const c=proof.campaign,snapshot=order.offerSnapshot;
   if(!id(c.id)||!['MERCHANT','PLATFORM'].includes(c.source)||snapshot?.discountId!==c.id||snapshot?.source!==c.source)fail();
+  const groupId=c.groupId;
+  if(groupId!==snapshot.campaignGroupId||
+     (groupId!==undefined&&(c.source!=='MERCHANT'||!proof.customerReserved||typeof groupId!=='string'||!/^([a-f0-9]{40})$/.test(groupId))))fail();
   const table=c.source==='MERCHANT'?tables.merchantDiscounts:tables.platformDiscounts,key={discountId:c.id};
   const row=await read(table,key);
   if(!row)operations.push({ConditionCheck:{TableName:table,Key:key,ConditionExpression:'attribute_not_exists(discountId)'}});
   else {
-   if(c.source==='MERCHANT'&&row.businessId!==order.storeId)fail();
+   if(c.source==='MERCHANT'&&(row.businessId!==order.storeId||row.campaignGroupId!==groupId))fail();
    // A deleted/recreated campaign is a different reservation owner.
    if((row.createdAt??row.created_at??null)!==c.createdAt)operations.push({ConditionCheck:{TableName:table,Key:key,...offerUsageOrderFence(row)}});
    else {
@@ -48,7 +51,8 @@ export async function prepareOfferUsageRelease(db:{send:(command:any)=>Promise<a
     operations.push({Put:{TableName:table,Item:{...row,...Object.fromEntries(counters.map(k=>[k,count-1]))},...offerUsageOrderFence(row)}});
    }
   }
-  if(proof.customerReserved)await decrement({pk:'USER#'+proof.userSub,sk:'OFFER#'+c.source.toLowerCase()+'#'+c.id});
+  if(groupId!==undefined)await decrement({pk:'CAMPAIGN#'+groupId,sk:'ORDERS'});
+  if(proof.customerReserved)await decrement({pk:'USER#'+proof.userSub,sk:'OFFER#'+c.source.toLowerCase()+'#'+(groupId??c.id)});
  }
  fields.offerUsageRelease={schemaVersion:1,policy:'BEFORE_MERCHANT_ACCEPTANCE',releasedAt:at};
  return {operations,fields};

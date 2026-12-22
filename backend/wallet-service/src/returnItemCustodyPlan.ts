@@ -4,6 +4,7 @@ import {strongGet,exactCheck,equal} from './driverFinancialTransaction';
 import {quoteHash,quoteEntityIdValid} from './deliveryQuoteRecord';
 import {readOrderExceptionPolicy} from './orderExceptionPolicy';
 import {createExceptionStaffAuthority} from './exceptionStaffAuthority';
+import {validReturnLineId} from './returnItems';
 type Row=Record<string,any>;
 const fail=(code='RETURN_ITEM_PLAN_CONFLICT'):never=>{throw Object.assign(Error(code),{code});};
 const actions=['RETURN_TO_MERCHANT','TRANSFER_TO_CUSTODIAN','DISPOSE_AUTHORIZED','INVESTIGATE_MISSING'];
@@ -14,7 +15,7 @@ export function createReturnItemCustodyPlan(options:{db:Pick<DynamoDBDocumentCli
  return async(v:Row)=>{
   const fields=['orderId','caseKey','caseId','expectedVersion','action','reason','idempotencyKey','lines','evidenceIds','supersedesPlanId'];
   if(!v||Object.keys(v).sort().join(',')!==fields.sort().join(',')||v.action!=='AUTHORIZE_RETURN_ITEM_PLAN'||![v.orderId,v.caseId].every(quoteEntityIdValid)||!/^RETURN#[1-9][0-9]{0,2}$/.test(v.caseKey)||!Number.isSafeInteger(v.expectedVersion)||v.expectedVersion<1||typeof v.reason!=='string'||v.reason.trim().length<5||v.reason.length>2000||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v.idempotencyKey||'')||!Array.isArray(v.lines)||!v.lines.length||v.lines.length>100||!Array.isArray(v.evidenceIds)||!v.evidenceIds.length||v.evidenceIds.length>20||new Set(v.evidenceIds).size!==v.evidenceIds.length||!v.evidenceIds.every(quoteEntityIdValid)||v.supersedesPlanId!==null&&!quoteEntityIdValid(v.supersedesPlanId))return fail('INVALID_RETURN_ITEM_PLAN');
-  const seen=new Set();for(const line of v.lines){if(!line||Object.keys(line).sort().join(',')!=='destinationReference,lineId,quantity,treatment'||!quoteEntityIdValid(line.lineId)||seen.has(line.lineId)||!Number.isSafeInteger(line.quantity)||line.quantity<1||!actions.includes(line.treatment)||typeof line.destinationReference!=='string'||line.destinationReference.trim().length<3||line.destinationReference.length>300)return fail('INVALID_RETURN_ITEM_PLAN');seen.add(line.lineId);}
+  const seen=new Set();for(const line of v.lines){if(!line||Object.keys(line).sort().join(',')!=='destinationReference,lineId,quantity,treatment'||!validReturnLineId(line.lineId)||seen.has(line.lineId)||!Number.isSafeInteger(line.quantity)||line.quantity<1||!actions.includes(line.treatment)||typeof line.destinationReference!=='string'||line.destinationReference.trim().length<3||line.destinationReference.length>300)return fail('INVALID_RETURN_ITEM_PLAN');seen.add(line.lineId);}
   const actor=await authority.authenticate();if(actor.kind!=='STAFF')return fail('UNAUTHORIZED');const access=await authority.operate(actor);
   const ok={PK:'ORDER#'+v.orderId,SK:'META'},ck={orderId:v.orderId,sk:v.caseKey},ek={orderId:v.orderId,sk:'CASE_ITEM_PLAN#'+v.idempotencyKey},digest=quoteHash({...v,actorId:actor.subjectId});
   const order=await strongGet(db,T.orders,ok),row=await strongGet(db,T.holds,ck);

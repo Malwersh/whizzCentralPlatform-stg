@@ -15,3 +15,16 @@ test('policy change and correction posted during preparation invalidate reservat
 test('cancellation releases reservations; terminal settlement cannot consume them twice',async()=>{const f=fixture(),a=await reserve(f.db,request());await commit(f,a.operations);await commit(f,await finish(f.db,row(a),false,at));await assert.rejects(finish(f.db,row(a),true,at));assert.equal(f.get(P,{pk,sk:'POSITION'}).debtRecoveredIqd,0);assert.equal(f.get(P,{pk,sk:'POSITION'}).debtReservedIqd,0);});
 test('unknown policy, owner transfer and tampered reservation cannot authorize deduction',async()=>{const f=fixture();await assert.rejects(reserve(f.db,{...request(),ownerId:'other'}),/POSITION_INVALID/);f.get(P,{pk:'OPERATIONAL_SETTINGS#MERCHANT_CORRECTIONS',sk:'CURRENT'}).recoveryMode='UNKNOWN';await assert.rejects(reserve(f.db,request()),/POLICY_REQUIRED/);const g=fixture(),a=await reserve(g.db,request());await commit(g,a.operations);const r=row(a);r.correctionSettlement.debtIqd--;assert.throws(()=>correctionAmounts(r),/PROOF_INVALID/);});
 test('settled proof requires immutable terminal reservation and matching completion time',async()=>{const f=fixture(),a=await reserve(f.db,request()),r=row(a);await commit(f,a.operations);await assert.rejects(verify(f.db,{...r,paidAt:at}),/SETTLED_PROOF/);await commit(f,await finish(f.db,r,true,at));await verify(f.db,{...r,paidAt:at});await assert.rejects(verify(f.db,{...r,paidAt:'2026-10-24T00:00:00.000Z'}),/SETTLED_PROOF/);});
+
+test('a 3760 correction offsets 2000 in one cycle and carries exactly 1760 to the next', async () => {
+ const f = fixture(3760);
+ const first = await reserve(f.db, request('payout1', 2000));
+ assert.equal(first.snapshot.debtIqd, 2000);
+ assert.equal(first.amountIqd, 0);
+ await commit(f, first.operations);
+ const settled = {...row(first), baseAmount: {minorAmount: 2000000}};
+ await commit(f, await finish(f.db, settled, true, at));
+ const second = await reserve(f.db, request('payout2', 8000));
+ assert.equal(second.snapshot.debtIqd, 1760);
+ assert.equal(second.amountIqd, 6240);
+});

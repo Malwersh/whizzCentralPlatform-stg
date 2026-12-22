@@ -5,9 +5,8 @@ const sec=require('../../merchant-platform/branch-device-security');
 const policyAccess=require('./staff_policy_access');
 const T='staging-MerchantPlatform',B='WhizzMerchants_Businesses',D='staging-AccountDeletion';
 const now=()=>Math.floor(Date.now()/1000);
-const STAFF_SESSION_IDLE_SECONDS=2*3600;
 const operatorReference=(token,sub)=>createHmac('sha256',token).update('staff-roster:'+sub).digest('base64url');
-const OWNER_STORE_PERMISSIONS=['orders.read','orders.accept','orders.reject','orders.prepare','orders.ready','orders.handover','orders.cancel_after_acceptance','orders.return_readiness','orders.return_receipt','branch.read','branch.status.write','menu.read','menu.availability.write'];
+const OWNER_STORE_PERMISSIONS=['orders.read','orders.accept','orders.reject','orders.prepare','orders.ready','orders.handover','orders.cancel_after_acceptance','orders.return_readiness','orders.return_receipt','orders.post_delivery_return_receipt','branch.read','branch.status.write','menu.read','menu.availability.write'];
 const validOwnerPin=(p,b)=>p?.actorType==='OWNER'&&p.subjectId===b.ownerId&&p.ownerId===b.ownerId&&p.businessId===b.businessId&&p.status==='ACTIVE'&&p.attempts<5;
 function canPrintOrders({permissions,authorization,m}){
  const explicit=permissions??authorization?.permissions;
@@ -40,31 +39,25 @@ async function issueDevice(db,b,sub,name,common,{personal=false,issuer,pairingVe
  await tx(db,[...common,put(d),put(record)]);
  return {device:publicDevice(d),businessId:b.businessId,businessName:b.businessName||b.name,deviceToken:b.businessId+':'+deviceId+':'+token,...(personal?{personalOwnerSubject:sub}:{})};
 }
-function loadPairingSecret(){
- const configured=process.env.MERCHANT_DEVICE_ACTIVATION_KEY;
- if(configured?.length>=32)return configured;
- if(!process.env.AWS_LAMBDA_FUNCTION_NAME)return undefined;
- return require('./merchant-pairing-secret').readPairingSecret(process.env);
-}
-function pairingKey(secret,scope,value){
+function pairingKey(scope,value){
+ const secret=process.env.MERCHANT_DEVICE_ACTIVATION_KEY;
  return secret?.length>=32
   ? {pk:scope+'#'+createHmac('sha256',secret).update(scope+':'+value).digest('hex'),sk:'META'}
   : null;
 }
 async function activateSharedDevice(db,event,input){
- if(process.env.MERCHANT_LEGACY_DEVICE_PAIRING==='disabled'||event.httpMethod!=='POST'||event.requestContext?.stage!=='staging')sec.fail('DEVICE_ACTIVATION_UNAVAILABLE',503);
+ if(process.env.MERCHANT_LEGACY_DEVICE_PAIRING==='disabled'||event.httpMethod!=='POST'||event.requestContext?.stage!=='staging'||
+    !pairingKey('DEVICE_PAIR_CODE','probe'))sec.fail('DEVICE_ACTIVATION_UNAVAILABLE',503);
  const ip=event.requestContext?.identity?.sourceIp;
  if(typeof ip!=='string'||!ip||ip.length>64)sec.fail('DEVICE_ACTIVATION_UNAVAILABLE',503);
  if(Object.keys(input).length!==1||typeof input.pairingCode!=='string'||!/^\d{8}$/.test(input.pairingCode))sec.fail('INVALID_PAIRING_CODE',400);
- const secret=await loadPairingSecret();
- if(!secret)sec.fail('DEVICE_ACTIVATION_UNAVAILABLE',503);
- const rateKey=pairingKey(secret,'DEVICE_PAIR_RATE',ip),old=await get(db,T,rateKey),at=now();
+ const rateKey=pairingKey('DEVICE_PAIR_RATE',ip),old=await get(db,T,rateKey),at=now();
  const attempts=(old?.attempts||[]).filter(time=>time>at-300);
  if(attempts.length>=5)sec.fail('PAIRING_RATE_LIMIT',429);
  try{
   await tx(db,[put({...rateKey,attempts:[...attempts,at],expiresAt:at+300,version:(old?.version??0)+1},old)]);
  }catch(error){if(error.message==='VERSION_OR_STATE_CONFLICT')sec.fail('PAIRING_RATE_LIMIT',429);throw error;}
- const index=await get(db,T,pairingKey(secret,'DEVICE_PAIR_CODE',input.pairingCode));
+ const index=await get(db,T,pairingKey('DEVICE_PAIR_CODE',input.pairingCode));
  if(!index||index.expiresAt<=now())sec.fail('INVALID_PAIRING_CODE',400);
  const key={pk:'BRANCH#'+index.businessId,sk:'PAIRING'};
  const request=await get(db,T,key);
@@ -313,7 +306,7 @@ async function management({db,sub,identity},event,input){
   const name=typeof input.name==='string'?input.name.trim():'';if(!name||name.length>60)sec.fail('INVALID_DEVICE_NAME',400);
   const key={pk,sk:'PAIRING'},old=await get(db,T,key);
   const code=String(randomInt(0,100000000)).padStart(8,'0');
-  const lookup=pairingKey(await loadPairingSecret(),'DEVICE_PAIR_CODE',code);
+  const lookup=pairingKey('DEVICE_PAIR_CODE',code);
   const previous=lookup?await get(db,T,lookup):null;
   if(previous?.expiresAt>now())sec.fail('VERSION_OR_STATE_CONFLICT',409);
   const activationId=randomUUID(),expiresAt=now()+300;
@@ -367,10 +360,6 @@ async function runtime(db,event,input){
  const operatorRef=sub=>operatorReference(token,sub);
  const common=[...guards(b),check(d,' AND #state=:active AND expiresAt>:now',{':active':'ACTIVE',':now':now()})];common.at(-1).ConditionCheck.ExpressionAttributeNames['#state']='status';
  if(event.httpMethod!=='POST')sec.fail('INVALID_DEVICE_REQUEST',400);
- if(input.action==='verify_device_approval'){
-  if(Object.keys(input).length!==1)sec.fail('INVALID_DEVICE_REQUEST',400);
-  return {approved:true};
- }
  if(input.action==='read_device_print_mode'){
   if(Object.keys(input).length!==1)sec.fail('INVALID_PRINT_POLICY',400);
   const policy=await get(db,T,{pk,sk:'PRINT_POLICY'});
@@ -479,8 +468,7 @@ async function runtime(db,event,input){
   const ownerProfile=input.includeOwner===true?await get(db,T,{pk:'PERSON#'+b.ownerId,sk:'PROFILE'}):null;
   const ownerPin=ownerProfile?await get(db,T,{pk,sk:'PIN#'+b.ownerId}):null;
   const owner=ownerProfile?{...(input.operatorRosterV2===true?{operatorRef:operatorRef(b.ownerId)}:{subjectId:b.ownerId}),displayName:ownerProfile.name||'مالك الفرع',pinReady:validOwnerPin(ownerPin,b),pinConfigured:ownerPin?.actorType==='OWNER'}:null;
-  const businessPhotoUrl=b.businessPhotoUrl||b.business_photo_url;
-  return {businessName:b.businessName||b.name,...(typeof businessPhotoUrl==='string'&&/^https:\/\//i.test(businessPhotoUrl)?{businessPhotoUrl}:{}),device:publicDevice(d),staff,pushRegistered:push?.deviceVersion===d.version,...(assignments?{assignments}:{}),...(owner?{owner}:{}),...(teamUnavailable?{teamUnavailable:true}:{})};
+  return {businessName:b.businessName||b.name,device:publicDevice(d),staff,pushRegistered:push?.deviceVersion===d.version,...(assignments?{assignments}:{}),...(owner?{owner}:{}),...(teamUnavailable?{teamUnavailable:true}:{})};
  }
  if(input.action==='unlock'){
   let sub=input.subjectId;
@@ -505,7 +493,7 @@ async function runtime(db,event,input){
   }
   if(!pinReady)sec.fail('PIN_RESET_REQUIRED',409);
   if(!sec.checkPin(input.pin,p)){await tx(db,[...common,put({...p,attempts:p.attempts+1,version:p.version+1},p),put({...audit(b,sub,'INVALID_PIN'),deviceId:d.deviceId,actorType:owner?'OWNER':'MEMBER'})]);sec.fail('INVALID_PIN',400);}
-  const id=randomUUID(),secret=sec.secret(),s={pk,sk:'STAFF_SESSION#'+id,sessionId:id,businessId:b.businessId,ownerId:b.ownerId,subjectId:sub,...(owner?{actorType:'OWNER'}:{membershipId:m.membershipId,membershipVersion:m.version}),...(input.storeOnly===true?{storeOnly:true}:{}),pinVersion:p.version+1,deviceId:d.deviceId,deviceVersion:d.version,tokenHash:sec.hash(secret),expiresAt:now()+STAFF_SESSION_IDLE_SECONDS,maxExpiresAt:now()+8*3600,status:'ACTIVE',version:1};
+  const id=randomUUID(),secret=sec.secret(),s={pk,sk:'STAFF_SESSION#'+id,sessionId:id,businessId:b.businessId,ownerId:b.ownerId,subjectId:sub,...(owner?{actorType:'OWNER'}:{membershipId:m.membershipId,membershipVersion:m.version}),...(input.storeOnly===true?{storeOnly:true}:{}),pinVersion:p.version+1,deviceId:d.deviceId,deviceVersion:d.version,tokenHash:sec.hash(secret),expiresAt:now()+120,maxExpiresAt:now()+8*3600,status:'ACTIVE',version:1};
   await tx(db,[...common,put({...p,attempts:0,version:p.version+1},p),put(s),put(audit(b,sub,'UNLOCK'))]);return {staffSession:id+':'+secret,expiresAt:s.expiresAt};
  }
  if(input.action==='settlements')return require('./branch_device_settlements').route(event,input);
@@ -522,9 +510,13 @@ async function runtime(db,event,input){
    confirm_return:['orders.return_receipt'],
    read_return_continuation:['orders.return_receipt'],
    receive_return_remainder:['orders.return_receipt'],
+   list_post_delivery_returns:['orders.post_delivery_return_receipt'],
+   read_post_delivery_return:['orders.post_delivery_return_receipt'],
+   record_post_delivery_receipt:['orders.post_delivery_return_receipt'],
   };
   if(!Object.hasOwn(permissions,operation)||!body||typeof body!=='object'||Array.isArray(body)||body.branchId!==b.businessId)sec.fail('INVALID_ORDER_ACTION',400);
   const mode=permissions[operation].includes('orders.cancel_after_acceptance')?'FINANCIAL_COD_ASSIGNMENTS_MODE':'FINANCIAL_COD_RETURNS_MODE';
+  // The finance handler enforces its dedicated post-delivery feature flag.
   if(process.env[mode]!=='REQUIRED')sec.fail('COD_RETURNS_DISABLED');
   const staff=await employeeAccess(db,event,{b,d},{allowOwner:true});
   if(staff.s.storeOnly!==true||!permissions[operation].some(id=>(staff.permissions??staff.authorization?.permissions)?.includes(id)))sec.fail('PERMISSION_REQUIRED');
@@ -582,7 +574,7 @@ async function runtime(db,event,input){
   return managerSettings(db,{b,s,m,authorization,common},input);
  }
  if(input.action==='touch'){
-  const next={...s,expiresAt:Math.min(now()+STAFF_SESSION_IDLE_SECONDS,s.maxExpiresAt||s.expiresAt),version:s.version+1};
+  const next={...s,expiresAt:Math.min(now()+120,s.maxExpiresAt||s.expiresAt),version:s.version+1};
   await tx(db,[...common.filter(x=>x.ConditionCheck?.Key.sk!==s.sk),put(next,s)]);
   return {expiresAt:next.expiresAt};
  }
@@ -619,28 +611,15 @@ async function employeeAccess(db,event,{b,d},{allowOwner=false}={}){
  if(authorization)common.push(authorization.fence);
  return {s,m:authorization?.membership||m,common,authorization};
 }
-async function authorizer(db,event){
- const policy=(principalId,effect)=>({principalId,policyDocument:{Version:'2012-10-17',Statement:[{Action:'execute-api:Invoke',Effect:effect,Resource:event.methodArn}]}});
- try {
-  const {d}=await reception(db,(event.authorizationToken||'').replace(/^Bearer /,''));
-  return policy(d.deviceId,'Allow');
- } catch(error) {
-  // Only revocation produces a recognizable explicit deny on the reception route.
-  // Operational errors must reach API Gateway as authorizer failures (5xx).
-  if(error.message==='DEVICE_REVOKED'&&event.methodArn?.endsWith('/POST/branch-device'))return policy('revoked-branch-device','Deny');
-  if(error.status&&error.status<500)throw Error('Unauthorized');
-  throw error;
- }
-}
+async function authorizer(db,event){try{const {d}=await reception(db,(event.authorizationToken||'').replace(/^Bearer /,''));return {principalId:d.deviceId,policyDocument:{Version:'2012-10-17',Statement:[{Action:'execute-api:Invoke',Effect:'Allow',Resource:event.methodArn}]}};}catch(_){throw Error('Unauthorized');}}
 function pairingV2(db){
- const open=async()=>require('./branch_device_pairing_v2').pairing({
+ return require('./branch_device_pairing_v2').pairing({
   get:(table,key)=>get(db,table,key),put,tx:items=>tx(db,items),branch:id=>branch(db,id),
   guards,transferGuard,issueDevice:(b,sub,name,common,options)=>issueDevice(db,b,sub,name,common,options),
   reception:async token=>{const {b,d}=await reception(db,token); return {b,d:publicDevice(d)};},
-  table:T,now,key:await loadPairingSecret(),
+  table:T,now,key:process.env.MERCHANT_DEVICE_ACTIVATION_KEY,
   config:process.env.MERCHANT_DEVICE_PAIRING_LIMITS,
  });
- return {device:async(...args)=>(await open()).device(...args),owner:async(...args)=>(await open()).owner(...args)};
 }
 async function managerSettings(db,{b,s,m,authorization,common},input){
   if(m.grant?.roleId!=='BRANCH_MANAGER'||!authorization?.permissions.includes('branch.status.write'))sec.fail('PERMISSION_REQUIRED');
