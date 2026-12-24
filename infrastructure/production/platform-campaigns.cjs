@@ -6,6 +6,8 @@ const {DynamoDBDocumentClient} = require('@aws-sdk/lib-dynamodb');
 const {CognitoIdentityProviderClient, AdminGetUserCommand} = require('@aws-sdk/client-cognito-identity-provider');
 const {CognitoJwtVerifier} = require('aws-jwt-verify');
 const {route} = require('../../backend/staff-service/offers');
+const templateCatalog = require('../../backend/staff-service/offer-template-catalog');
+const {coverAssets} = require('../../backend/staff-service/offer-template-cover-assets');
 const broadcast=require('../../backend/staff-service/campaign-notifications');
 const {decodeImage} = require('../../backend/staff-service/home-slide-contract');
 const {allowed} = require('./driver-review/catalog');
@@ -37,9 +39,26 @@ function createHandler({db, apiId, verifyStaff, getStaff, media, now = Date.now}
       const {actor} = await authenticateStaff(event,{verifyStaff,getStaff},db,now,'promotions.read','PERMISSION_REQUIRED');
       const query = event.queryStringParameters ?? {};
       let actionPath = path, input;
+      const readTemplates = (input) => templateCatalog.route({
+        db,
+        enabled: process.env.OFFER_TEMPLATE_CATALOG_ENABLED === 'true',
+        catalogTable: process.env.OFFER_TEMPLATE_CATALOG_TABLE,
+        canPublish: templateCatalog.publicationPolicy(process.env),
+        assets: coverAssets(process.env.OFFER_TEMPLATE_COVER_BUCKET),
+        enrolled: true,
+        guard: employee => exact(staff, {pk:'EMPLOYEE#'+employee.employeeId,sk:'PROFILE'}, employee,
+          [...new Set([...Object.keys(employee),'roles','minimumAuthTime','deletedAt','deletionRequestId','isDeleted'])]),
+        audit: (employeeId, action, before, after, eventId) => ({
+          Put: { TableName: staff, Item: {
+            pk:'AUDIT#'+employeeId, sk:'OFFER_TEMPLATE#'+randomUUID(),
+            action, who:employeeId, eventId, before, after, at:new Date(now()).toISOString(),
+          }, ConditionExpression:'attribute_not_exists(pk)' },
+        }),
+      }, actor, method, input);
       if (method==='GET') {
         if (Object.values(event.multiValueQueryStringParameters ?? {}).some(values => values.length!==1))
           return reply(400,{error:'CAMPAIGN_REQUEST_INVALID'});
+        if (query.view === 'offer-templates') return reply(200, await readTemplates(query));
         if (Object.keys(query).length) {
           if (Object.keys(query).join(',')!=='merchantId' || !validId(query.merchantId))
             return reply(400,{error:'CAMPAIGN_REQUEST_INVALID'});
@@ -49,6 +68,7 @@ function createHandler({db, apiId, verifyStaff, getStaff, media, now = Date.now}
         if (Object.keys(query).length || event.isBase64Encoded || typeof event.body!=='string' || Buffer.byteLength(event.body)>4250000)
           return reply(400,{error:'CAMPAIGN_REQUEST_INVALID'});
         try { input=JSON.parse(event.body); } catch { return reply(400,{error:'CAMPAIGN_REQUEST_INVALID'}); }
+        if (input?.view === 'offer-templates') return reply(200, await readTemplates(input));
         if (input?.operation==='upload-image') {
           if (!media || (!allowed(actor,'promotions.create') && !allowed(actor,'promotions.edit')))
             return reply(403,{error:'PERMISSION_REQUIRED'});

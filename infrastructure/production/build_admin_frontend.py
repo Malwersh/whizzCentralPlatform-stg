@@ -159,6 +159,16 @@ def build(output,vendors,*,support_socket_url=None):
   version=hashlib.sha256(asset).hexdigest()[:12]
   campaigns=campaigns.replace(f'/{name}"',f'/{name}?v={version}"')
   write(name,asset)
+ for name, source in [('offer-template-catalog.js', front/'offer-template-catalog.js'),
+                      ('offer-template-catalog.css', front/'styles/offer-template-catalog.css')]:
+  asset=source.read_bytes()
+  if name.endswith('.js'):
+   asset, count=re.subn(rb"(?m)^        return new URL\([^\n]+/staff/promotions[^\n]+$",
+     b"        return new URL('/campaigns-api/staff/offers', window.location.origin);", asset)
+   if count != 1: raise ValueError('Expected one offer template catalog route')
+  version=hashlib.sha256(asset).hexdigest()[:12]
+  campaigns=campaigns.replace(f'/{name}"',f'/{name}?v={version}"')
+  write(name,asset)
  write('pages/platform-campaigns.html',campaigns)
  funding=(ROOT/'admin-web/shared-funding.html').read_text()
  for name in ('shared-funding.js','shared-funding.css','platform-campaigns.css'):

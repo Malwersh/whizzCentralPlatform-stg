@@ -18,6 +18,10 @@ def build():
     template = profile()
     template['Description'] = 'Versioned percentage and fixed goods campaigns with production-only staff permissions.'
     template['Parameters']['ArtifactKey']['AllowedPattern'] = 'platform-campaigns/[a-f0-9]{64}[.]zip'
+    template['Parameters'].update({
+        'OfferTemplateCatalogEnabled': {'Type':'String','Default':'false','AllowedValues':['true','false']},
+        'OfferTemplatePublicationEnabled': {'Type':'String','Default':'false','AllowedValues':['true','false']},
+    })
     resources = template['Resources'] = {
         key: template['Resources'][key] for key in ('LogGroup','Role','Function','Api','Deployment','Stage')
     }
@@ -31,7 +35,13 @@ def build():
     catalogue = ('Merchants','Regions','Products','MenuCategories','PlatformDiscounts')
     staff_scan = {'ForAllValues:StringEquals':{'dynamodb:Attributes':['pk','sk','campaignId','source','schemaVersion']},
         'Null':{'dynamodb:Attributes':'false'},'StringEquals':{'dynamodb:Select':'SPECIFIC_ATTRIBUTES'}}
+    template_keys = ('OFFER_TEMPLATE_CATALOG','OFFER_TEMPLATE#*','OFFER_TEMPLATE_REQUEST#*')
+    cover_bucket = sub('wizz-production-home-slides-${AWS::AccountId}')
     statements = [
+        *[dynamodb('MerchantPlatform',verb,template_keys)
+          for verb in ('GetItem','Query','PutItem','ConditionCheckItem')],
+        allow(['s3:GetObject','s3:PutObject'],sub(
+            'arn:${AWS::Partition}:s3:::wizz-production-home-slides-${AWS::AccountId}/offer-template-covers/*')),
         allow(['logs:CreateLogStream','logs:PutLogEvents'],
             sub('arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:'+log+':*')),
         allow('cognito-idp:AdminGetUser',sub(
@@ -51,7 +61,13 @@ def build():
     resources['Role']['Properties']['Policies'] = [{'PolicyName':'CampaignsProduction',
         'PolicyDocument':{'Version':'2012-10-17','Statement':statements}}]
     resources['Function']['Properties'].update(FunctionName=NAME, Runtime='nodejs22.x', Timeout=25, MemorySize=512,
-        Environment={'Variables':{'STAGE':'production','OFFERS_API_ID':ref('Api')}})
+        Environment={'Variables':{
+            'STAGE':'production','OFFERS_API_ID':ref('Api'),
+            'OFFER_TEMPLATE_CATALOG_TABLE':'wizz-production-MerchantPlatform',
+            'OFFER_TEMPLATE_COVER_BUCKET':cover_bucket,
+            'OFFER_TEMPLATE_CATALOG_ENABLED':ref('OfferTemplateCatalogEnabled'),
+            'OFFER_TEMPLATE_PUBLICATION_ENABLED':ref('OfferTemplatePublicationEnabled'),
+        }})
     resources['Api']['Properties']['Name'] = NAME
     add('Staff','AWS::ApiGateway::Resource',RestApiId=ref('Api'),ParentId=attr('Api','RootResourceId'),PathPart='staff')
     add('Offers','AWS::ApiGateway::Resource',RestApiId=ref('Api'),ParentId=ref('Staff'),PathPart='offers')

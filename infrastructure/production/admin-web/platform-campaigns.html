@@ -9,6 +9,8 @@
   <script src="/config.js"></script>
   <script src="/assets/js/auth-utils.js"></script>
   <script src="/platform-campaigns.js" defer></script>
+<link rel="stylesheet" href="/offer-template-catalog.css">
+<script defer src="/offer-template-catalog.js"></script>
 </head>
 <body>
   <main>
@@ -93,6 +95,56 @@
         </div>
       </form>
     </dialog>
-  </main>
+  <details id="offer-template-catalog" class="offer-template-catalog" dir="rtl" hidden>
+    <summary>قوالب العروض</summary>
+    <div class="offer-template-toolbar">
+        <label>
+            <span>البحث عن قالب</span>
+            <input type="search" placeholder="اسم القالب أو معرّفه">
+        </label>
+        <label>
+            <span>الحالة</span>
+            <select>
+                <option value="">الكل</option>
+                <option value="draft">مسودة</option>
+                <option value="published">منشور</option>
+                <option value="paused">متوقف</option>
+                <option value="archived">مؤرشف</option>
+            </select>
+        </label>
+        <button type="button" data-template-refresh>إعادة التحميل</button>
+        <button type="button" data-template-create hidden>إنشاء قالب</button>
+        <button type="button" data-template-seed hidden>استيراد القوالب الحالية</button>
+    </div>
+    <p role="status"></p>
+    <div class="offer-template-list" aria-busy="false"></div>
+    <dialog class="offer-template-editor" aria-labelledby="offer-template-editor-title">
+        <form>
+            <h2 id="offer-template-editor-title"></h2>
+            <p data-template-step-caption aria-live="polite"></p>
+            <div data-template-definition></div>
+            <label data-template-reason>سبب التعديل<input name="reason" required maxlength="240"></label>
+            <p data-template-error role="alert"></p>
+            <div class="offer-template-toolbar">
+                <button type="button" data-template-previous>السابق</button>
+                <button type="button" data-template-next>التالي</button>
+                <button type="submit">حفظ المسودة</button>
+                <button type="button" data-template-close>إغلاق</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog class="offer-template-editor" data-template-lifecycle aria-labelledby="offer-template-lifecycle-title">
+        <form>
+            <h2 id="offer-template-lifecycle-title"></h2>
+            <label>السبب<input name="reason" required maxlength="240"></label>
+            <p role="alert"></p>
+            <div class="offer-template-toolbar">
+                <button type="submit"></button>
+                <button type="button" data-template-close>رجوع</button>
+            </div>
+        </form>
+    </dialog>
+</details>
+</main>
 </body>
 </html>

@@ -1,0 +1,132 @@
+.offer-template-catalog {
+    background: white;
+    border: 1px solid #d9e2ec;
+    border-radius: 16px;
+    color: #102b4a;
+    margin-block-end: 20px;
+    padding: 20px;
+}
+.offer-template-catalog summary {
+    cursor: pointer;
+    font-size: 1.25rem;
+    font-weight: 700;
+}
+.offer-template-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 12px;
+    margin-block: 16px;
+}
+.offer-template-toolbar label {
+    display: grid;
+    gap: 4px;
+}
+.offer-template-toolbar label:first-child {
+    flex: 1 1 220px;
+    min-inline-size: 0;
+}
+.offer-template-toolbar input,
+.offer-template-toolbar select,
+.offer-template-toolbar button {
+    border: 1px solid #cad7e5;
+    border-radius: 10px;
+    background: white;
+    color: inherit;
+    font: inherit;
+    min-block-size: 44px;
+    min-inline-size: 0;
+    padding-inline: 12px;
+}
+.offer-template-list table {
+    border-collapse: collapse;
+    inline-size: 100%;
+    table-layout: fixed;
+    text-align: start;
+}
+.offer-template-list caption {
+    position: absolute;
+    clip-path: inset(50%);
+}
+.offer-template-list td,
+.offer-template-list th {
+    border-block-end: 1px solid #d9e2ec;
+    overflow-wrap: anywhere;
+    padding: 12px 8px;
+    text-align: start;
+}
+.offer-template-list td:first-child,
+.offer-template-list th:first-child {
+    inline-size: 42%;
+}
+.offer-template-list button {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    text-align: start;
+    cursor: pointer;
+    min-block-size: 44px;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+}
+.offer-template-editor {
+    border: 1px solid #d9e2ec;
+    border-radius: 16px;
+    color: inherit;
+    inline-size: min(760px, calc(100% - 32px));
+    max-block-size: 90dvh;
+    padding: clamp(12px, 3vw, 24px);
+}
+.offer-template-editor::backdrop {
+    background: #102b4a80;
+}
+.offer-template-editor [data-template-definition] > section:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+    gap: 12px;
+    margin-block-end: 16px;
+}
+.offer-template-editor label,
+.offer-template-editor fieldset > div {
+    display: grid;
+    gap: 4px;
+}
+.offer-template-editor [hidden] {
+    display: none;
+}
+.offer-template-editor fieldset,
+.offer-template-editor input,
+.offer-template-editor select,
+.offer-template-editor textarea {
+    min-inline-size: 0;
+    border: 1px solid #cad7e5;
+    border-radius: 10px;
+    color: inherit;
+    background: white;
+    font: inherit;
+    padding: 8px;
+}
+.offer-template-editor input,
+.offer-template-editor select,
+.offer-template-editor textarea {
+    min-block-size: 44px;
+}
+@media (max-width: 600px) {
+    .offer-template-catalog {
+        padding: 12px;
+    }
+    .offer-template-list td,
+    .offer-template-list th {
+        padding-inline: 4px;
+    }
+}
+
+.offer-template-cover {
+    display: block;
+    width: min(100%, 144px);
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 12px;
+}
