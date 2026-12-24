@@ -82,7 +82,16 @@ async function handler(event){
   if(path==='/staff/home-layout'||path.startsWith('/staff/home-layout/'))return response(200,await require('./home-layout').route({db,table,guard,audit},actor,method,path,input));
   if(path==='/staff/slideshow'||path.startsWith('/staff/slideshow/'))return response(200,await require('./home-slideshow').route({db,table,guard,audit},actor,method,path,input));
   if(path==='/staff/benefits')return response(200,await require('./platform-benefits').route({db,table,guard,audit,enrolled,recent,claims},actor,method,method==='GET'?event.queryStringParameters||{}:input));
-  if(path==='/staff/promotions')return response(200,await require('./promotions').route({db,guard,audit,enrolled},actor,method,method==='GET'?event.queryStringParameters||{}:input));
+  if(path==='/staff/promotions'){
+   const promotionInput=method==='GET'?event.queryStringParameters||{}:input;
+   if(promotionInput.view==='offer-templates')return response(200,await require('./offer-template-catalog').route({
+    db,guard,audit,enrolled,catalogTable:process.env.OFFER_TEMPLATE_CATALOG_TABLE,
+    enabled:process.env.OFFER_TEMPLATE_CATALOG_ENABLED==='true',
+    assets:require('./offer-template-cover-assets').coverAssets(process.env.OFFER_TEMPLATE_COVER_BUCKET),
+    canPublish:require('./offer-template-catalog').publicationPolicy(process.env),
+   },actor,method,promotionInput));
+   return response(200,await require('./promotions').route({db,guard,audit,enrolled},actor,method,promotionInput));
+  }
   if(path==='/staff/settlement-schedules/branches')return response(200,await require('./settlement-schedules').branches({db,claims,enrolled,enabled:process.env.SETTLEMENT_SCHEDULE_ADMIN_ENABLED==='true'},actor,method,event.queryStringParameters||{}));
   if(path==='/staff/settlement-schedules')return response(200,await require('./settlement-schedules').staff({db,claims,enrolled,enabled:process.env.SETTLEMENT_SCHEDULE_ADMIN_ENABLED==='true'},actor,method,method==='GET'?event.queryStringParameters||{}:input));
   if(path==='/staff/commercial')return response(200,await require('./commercial-management').service({db,table,employee,guard,audit,enrolled,recent,claims,enabled:process.env.COMMERCIAL_ADMIN_ENABLED==='true',deliveryFundingEnabled:process.env.DELIVERY_FUNDING_MANAGEMENT_ENABLED==='true',stagingNoticeQueue:table==='staging-PlatformStaff'},{kind:'STAFF',actor},method,method==='GET'?event.queryStringParameters||{}:input));

@@ -574,7 +574,7 @@ function createStagingOrderGoodsPricing(options) {
       goodsGrossMinor: customerGoodsMinor,
       giftPreview: { eligible: false, minimumMinor, paidBaseMinor }
     };
-    const giftCart = await price({ branchId, items: [{ productId: terms.productId, quantity: 1 }] }).catch((error) => {
+    const giftCart = await price({ branchId, items: [{ productId: terms.productId, quantity: 1, ...(terms.selectedOptions !== undefined ? {selectedOptions: terms.selectedOptions} : {}) }] }).catch((error) => {
       if (error instanceof OrderGoodsPricingError && error.code !== "GOODS_PRICING_UNAVAILABLE")
         return rejectGift("GIFT_PRODUCT_UNAVAILABLE");
       throw error;
@@ -588,9 +588,10 @@ function createStagingOrderGoodsPricing(options) {
       ConsistentRead: true
     }));
     const requiredUnits = 1 + lines.reduce((sum, line) => sum + (line.productId === productId ? line.quantity : 0), 0);
-    if (!product || product.productId !== productId || product.businessId !== branchId || product.isAvailable !== true || product.isDeleted === true || product.deletedAt != null || !Number.isSafeInteger(product.stock) || product.stock > 1e6 || product.stock < requiredUnits)
+    if (!product || product.productId !== productId || product.businessId !== branchId || product.isAvailable !== true || product.isDeleted === true || product.deletedAt != null || (product.stock !== undefined && (!Number.isSafeInteger(product.stock) || product.stock > 1e6 || product.stock < requiredUnits)))
       return rejectGift("GIFT_STOCK_UNAVAILABLE");
     const referenceMinor = giftCart.goodsGross.minorAmount;
+    const {selectedOptions, optionSummary} = giftCart.lines[0];
     const giftLine = {
       lineId: "GIFT#" + productId,
       itemId: productId,
@@ -598,6 +599,7 @@ function createStagingOrderGoodsPricing(options) {
       quantity: 1,
       ...typeof product.name === "string" ? { name: product.name } : {},
       benefitKind: "MERCHANT_GIFT",
+      ...(selectedOptions ? {selectedOptions, optionSummary} : {}),
       unitPrice: 0,
       referenceMinor,
       netMinor: 0
@@ -608,7 +610,7 @@ function createStagingOrderGoodsPricing(options) {
       { ConditionCheck: {
         TableName: TABLE,
         Key: { productId },
-        ConditionExpression: "businessId=:giftBranch AND isAvailable=:giftAvailable AND #stock >= :giftUnits AND #stock <= :giftMaximum",
+        ConditionExpression: "businessId=:giftBranch AND isAvailable=:giftAvailable AND (attribute_not_exists(#stock) OR (#stock >= :giftUnits AND #stock <= :giftMaximum))",
         ExpressionAttributeNames: { "#stock": "stock" },
         ExpressionAttributeValues: { ":giftBranch": branchId, ":giftAvailable": true, ":giftUnits": requiredUnits, ":giftMaximum": 1e6 }
       } }
@@ -617,7 +619,7 @@ function createStagingOrderGoodsPricing(options) {
       customerGoodsMinor,
       discountMinor: referenceMinor,
       goodsGrossMinor: customerGoodsMinor + referenceMinor,
-      giftPreview: { eligible: true, productId, quantity: 1, referenceMinor, minimumMinor, paidBaseMinor },
+      giftPreview: { eligible: true, productId, quantity: 1, referenceMinor, minimumMinor, paidBaseMinor, ...(optionSummary ? {optionSummary} : {}) },
       giftLine,
       conditions
     };

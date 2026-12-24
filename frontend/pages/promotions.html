@@ -867,7 +867,9 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <link rel="stylesheet" href="../styles/home-slideshow.css?v=20261016-journey4">
-<link rel="stylesheet" href="../styles/arabic-ui.css?v=20261017-ar1"><link rel="stylesheet" href="../styles/campaign-form-clarity.css?v=20261018-clarity2"></head>
+<link rel="stylesheet" href="../styles/arabic-ui.css?v=20261017-ar1"><link rel="stylesheet" href="../styles/campaign-form-clarity.css?v=20261018-clarity2">    <link rel="stylesheet" href="../styles/offer-template-catalog.css">
+    <script defer src="../offer-template-catalog.js"></script>
+</head>
 
 <body class="wizz-shell" data-page="promotions">
 
@@ -878,6 +880,56 @@
     <div class="main-content" id="mainContent">
         <!-- Page Content -->
         <div class="page-content">
+<details id="offer-template-catalog" class="offer-template-catalog" dir="rtl" hidden>
+    <summary>قوالب العروض</summary>
+    <div class="offer-template-toolbar">
+        <label>
+            <span>البحث عن قالب</span>
+            <input type="search" placeholder="اسم القالب أو معرّفه">
+        </label>
+        <label>
+            <span>الحالة</span>
+            <select>
+                <option value="">الكل</option>
+                <option value="draft">مسودة</option>
+                <option value="published">منشور</option>
+                <option value="paused">متوقف</option>
+                <option value="archived">مؤرشف</option>
+            </select>
+        </label>
+        <button type="button" data-template-refresh>إعادة التحميل</button>
+        <button type="button" data-template-create hidden>إنشاء قالب</button>
+        <button type="button" data-template-seed hidden>استيراد القوالب الحالية</button>
+    </div>
+    <p role="status"></p>
+    <div class="offer-template-list" aria-busy="false"></div>
+    <dialog class="offer-template-editor" aria-labelledby="offer-template-editor-title">
+        <form>
+            <h2 id="offer-template-editor-title"></h2>
+            <p data-template-step-caption aria-live="polite"></p>
+            <div data-template-definition></div>
+            <label data-template-reason>سبب التعديل<input name="reason" required maxlength="240"></label>
+            <p data-template-error role="alert"></p>
+            <div class="offer-template-toolbar">
+                <button type="button" data-template-previous>السابق</button>
+                <button type="button" data-template-next>التالي</button>
+                <button type="submit">حفظ المسودة</button>
+                <button type="button" data-template-close>إغلاق</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog class="offer-template-editor" data-template-lifecycle aria-labelledby="offer-template-lifecycle-title">
+        <form>
+            <h2 id="offer-template-lifecycle-title"></h2>
+            <label>السبب<input name="reason" required maxlength="240"></label>
+            <p role="alert"></p>
+            <div class="offer-template-toolbar">
+                <button type="submit"></button>
+                <button type="button" data-template-close>رجوع</button>
+            </div>
+        </form>
+    </dialog>
+</details>
 <details data-commercial-kind="FUNDING" dir="rtl" style="background:white;padding:20px;margin-bottom:20px;border-radius:16px"><summary>مشاركة تمويل الخصومات</summary><p>إدارة الشروط المالية لكل فرع. تسري المشاركة بعد موافقة المالك، ولمدة الخصم نفسها.</p></details>
             <!-- Create Promotion Modal Dialog -->
             <div id="addPromotionModal" class="modal">

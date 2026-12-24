@@ -172,24 +172,32 @@ test('confirmation of the compatible platform combination reserves both entitlem
   assert.equal(grant.usedUses,0);
  }
 });
-test('actual checkout previews and confirms a merchant gift without charging or duplicating it', async () => {
+for (const configured of [false, true]) {
+test(`actual checkout previews and confirms a ${configured ? 'configured' : 'legacy'} merchant gift without charging or duplicating it`, async () => {
  const f=await setup();
  f.enableCommercial();
  Object.assign(f.env,{FINANCE_GENERAL_RELEASE_MODE:'REQUIRED',FINANCIAL_SETTLEMENT_MODEL:'FULL_CASH_AT_DELIVERY_V1',
   OFFER_UNIT_ALLOCATION_ENABLED:'true',OFFERS_MERCHANT_GIFT_ENABLED:'true'});
- const product={...f.products.get('p1'),stock:2};
+ const selectedOptions={size:['large']};
+ const optionSummary=['الحجم: كبير'];
+ const giftCost=configured?5000:3500;
+ const product={...f.products.get('p1'),stock:2,...(configured?{optionGroups:[
+  {id:'size',title:'الحجم',required:false,maxSelections:1,options:[
+   {id:'large',name:'كبير',extraPrice:1500,isAvailable:true},
+  ]},
+ ]}:{})};
  f.products.set('p1',product);
  const put=(table,key,row)=>f.commercialRecords.set(table+'|'+JSON.stringify(key),{...key,...row});
  put('staging-MerchantPlatform',{pk:'BRANCH#b1',sk:'MENU_VERSION#ACTIVE'},{publishedVersion:'v1'});
  put('staging-MerchantPlatform',{pk:'BRANCH#b1',sk:'MENU_VERSION#v1#PRODUCT#p1'},{version:'v1',product});
  const budget=require('../../staff-service/goods-campaign-budget');
  const scope=budget.selfScope('b1','gift-offer');
- const ledger=budget.initialize({...scope,id:scope.policyId,version:1},{merchantIqd:3500,platformIqd:0},new Date(f.time-1000).toISOString());
+ const ledger=budget.initialize({...scope,id:scope.policyId,version:1},{merchantIqd:giftCost,platformIqd:0},new Date(f.time-1000).toISOString());
  put('staging-MerchantPlatform',{pk:ledger.pk,sk:ledger.sk},ledger);
  f.discountRow={discountId:'gift-offer',businessId:'b1',version:1,status:'active',type:'fixedAmount',
-  value:1,applicability:'allItems',selfBudgetIqd:3500,usage_count:0,usage_limit:2,
+  value:1,applicability:'allItems',selfBudgetIqd:giftCost,usage_count:0,usage_limit:2,
   validFrom:new Date(f.time-1000).toISOString(),validTo:new Date(f.time+60000).toISOString(),
-  gift:{version:1,productId:'p1',minimumPaidIqd:3500}};
+  gift:{version:1,productId:'p1',minimumPaidIqd:3500,...(configured?{selectedOptions}:{})}};
  const base=await f.invoke({action:'preview_commercial'});
  const selected={discountId:'gift-offer',discount:0};
  const p=await f.invoke({...selected,action:'preview_commercial'});
@@ -198,6 +206,7 @@ test('actual checkout previews and confirms a merchant gift without charging or 
  assert.equal(p.json.commercial.goodsGross.minorAmount,3500000);
  assert.equal(p.json.commercial.discount.minorAmount,0);
  assert.equal(p.json.commercial.merchantGift.lineId,'GIFT#p1');
+ if(configured) assert.deepEqual(p.json.commercial.merchantGift.optionSummary,optionSummary);
  assert.equal(f.orders.size,0);
  assert.equal((await f.invoke({...selected,commercialConsent:{digest:base.json.commercial.digest,
   customerTotalMinor:base.json.commercial.customerTotal.minorAmount}})).json.code,'COMMERCIAL_CONSENT_REQUIRED');
@@ -225,14 +234,19 @@ test('actual checkout previews and confirms a merchant gift without charging or 
  const [order]=f.orders.values();
  assert.equal(order.items.filter(line=>line.benefitKind==='MERCHANT_GIFT').length,1);
  assert.equal(order.items[1].unitPrice,0);
+ if(configured){
+  assert.deepEqual(order.items[1].selectedOptions,selectedOptions);
+  assert.deepEqual(order.items[1].optionSummary,optionSummary);
+ }
  assert.equal(order.pricing.discount,0);
  assert.equal(order.commercialPricing.goodsDiscountAllocation.groups.find(line=>line.lineId==='GIFT#p1').customerIqd,0);
  assert.equal(f.products.get('p1').stock,0);
- assert.equal(f.commercialRecords.get('staging-MerchantPlatform|'+JSON.stringify({pk:ledger.pk,sk:ledger.sk})).merchant.reservedIqd,3500);
+ assert.equal(f.commercialRecords.get('staging-MerchantPlatform|'+JSON.stringify({pk:ledger.pk,sk:ledger.sk})).merchant.reservedIqd,giftCost);
  assert.equal((await f.invoke(confirmed)).statusCode,200);
  assert.equal(f.discountRow.usage_count,1);
  assert.equal(f.products.get('p1').stock,0);
 });
+}
 
 test('capped per-unit offer fences checkout and releases its reservation once on cancellation', async () => {
  const f=await setup();

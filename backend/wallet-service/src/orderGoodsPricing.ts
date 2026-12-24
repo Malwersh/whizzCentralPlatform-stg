@@ -328,7 +328,7 @@ export function createStagingOrderGoodsPricing(options: { db: Pick<DynamoDBDocum
   }
 
   // The caller supplies a server-priced paid cart, never a cart containing benefit lines.
-  async function quoteGift(paidCart: Awaited<ReturnType<typeof price>>, terms: {productId: string; minimumPaidIqd: number}) {
+  async function quoteGift(paidCart: Awaited<ReturnType<typeof price>>, terms: {productId: string; minimumPaidIqd: number; selectedOptions?: unknown}) {
     const {branchId, lines, goodsGross} = paidCart;
     const menu = (cart: typeof paidCart) => cart.conditions.find(({ConditionCheck}) =>
       ConditionCheck.Key.sk === 'MENU_VERSION#ACTIVE')?.ConditionCheck;
@@ -342,7 +342,7 @@ export function createStagingOrderGoodsPricing(options: { db: Pick<DynamoDBDocum
     if (paidBaseMinor < minimumMinor) return {customerGoodsMinor, discountMinor: 0,
       goodsGrossMinor: customerGoodsMinor, giftPreview: {eligible: false, minimumMinor, paidBaseMinor}};
 
-    const giftCart = await price({branchId, items: [{productId: terms.productId, quantity: 1}]}).catch(error => {
+    const giftCart = await price({branchId, items: [{productId: terms.productId, quantity: 1, ...(terms.selectedOptions !== undefined ? {selectedOptions: terms.selectedOptions} : {})}]}).catch(error => {
       if (error instanceof OrderGoodsPricingError && error.code !== 'GOODS_PRICING_UNAVAILABLE')
         return rejectGift('GIFT_PRODUCT_UNAVAILABLE');
       throw error;
@@ -356,23 +356,25 @@ export function createStagingOrderGoodsPricing(options: { db: Pick<DynamoDBDocum
     const requiredUnits = 1 + lines.reduce((sum, line) => sum + (line.productId === productId ? line.quantity : 0), 0);
     if (!product || product.productId !== productId || product.businessId !== branchId ||
         product.isAvailable !== true || product.isDeleted === true || product.deletedAt != null ||
-        !Number.isSafeInteger(product.stock) || product.stock > 1_000_000 || product.stock < requiredUnits)
+        (product.stock !== undefined && (!Number.isSafeInteger(product.stock) || product.stock > 1_000_000 || product.stock < requiredUnits)))
       return rejectGift('GIFT_STOCK_UNAVAILABLE');
     const referenceMinor = giftCart.goodsGross.minorAmount;
+    const {selectedOptions, optionSummary} = giftCart.lines[0];
     // Distinct from a paid line of the same product. The stock fence must be merged
     // with the existing inventory decrement in the transaction that writes the order.
     const giftLine = {lineId: 'GIFT#' + productId, itemId: productId, skuId: productId, quantity: 1,
       ...(typeof product.name === 'string' ? {name: product.name} : {}),
-      benefitKind: 'MERCHANT_GIFT' as const, unitPrice: 0, referenceMinor, netMinor: 0};
+      benefitKind: 'MERCHANT_GIFT' as const,
+      ...(selectedOptions ? {selectedOptions, optionSummary} : {}), unitPrice: 0, referenceMinor, netMinor: 0};
     const paidChecks = new Set(paidCart.conditions.map(condition => JSON.stringify(condition)));
     const conditions = [...giftCart.conditions.filter(condition =>
       condition.ConditionCheck.Key.sk !== 'MENU_VERSION#ACTIVE' && !paidChecks.has(JSON.stringify(condition))),
       {ConditionCheck: {TableName: TABLE, Key: {productId},
-        ConditionExpression: 'businessId=:giftBranch AND isAvailable=:giftAvailable AND #stock >= :giftUnits AND #stock <= :giftMaximum',
+        ConditionExpression: 'businessId=:giftBranch AND isAvailable=:giftAvailable AND (attribute_not_exists(#stock) OR (#stock >= :giftUnits AND #stock <= :giftMaximum))',
         ExpressionAttributeNames: {'#stock': 'stock'},
         ExpressionAttributeValues: {':giftBranch': branchId, ':giftAvailable': true, ':giftUnits': requiredUnits, ':giftMaximum': 1_000_000}}}];
     return {customerGoodsMinor, discountMinor: referenceMinor, goodsGrossMinor: customerGoodsMinor + referenceMinor,
-      giftPreview: {eligible: true, productId, quantity: 1, referenceMinor, minimumMinor, paidBaseMinor},
+      giftPreview: {eligible: true, productId, quantity: 1, referenceMinor, minimumMinor, paidBaseMinor, ...(optionSummary ? {optionSummary} : {})},
       giftLine, conditions};
   }
   return Object.freeze({price, quoteGift});

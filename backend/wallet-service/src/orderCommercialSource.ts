@@ -113,14 +113,14 @@ export function createStagingCommercialSource(options:{db:Pick<DynamoDBDocumentC
    if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end||at<start||at>=end)return fail('COMMERCIAL_DISCOUNT_UNSUPPORTED');
    const amount=moneyFromMinor(snapshot.amount);toWholeIqdExact(amount);
    if(campaign.gift!==undefined){
-    const gift=exact(campaign.gift,['version','productId','minimumPaidIqd']);
+    const gift=exact(campaign.gift,['version','productId','minimumPaidIqd', ...(Object.prototype.hasOwnProperty.call(campaign.gift, 'selectedOptions') ? ['selectedOptions'] : [])]);
     if(!options.enableFullCash||snapshot.source!=='MERCHANT'||snapshot.calculationMode!=='perItem'||
      !hasAllocation||campaign.buyGet!==undefined||snapshot.campaignGroupId!==undefined||
      campaign.requiresSharedFunding===true||campaign.fundingPolicyId||
      !Number.isSafeInteger(campaign.selfBudgetIqd)||campaign.selfBudgetIqd<=0||
      gift.version!==1||!quoteEntityIdValid(gift.productId)||!Number.isSafeInteger(gift.minimumPaidIqd)||
      gift.minimumPaidIqd<1||gift.minimumPaidIqd>1_000_000_000)return fail('OFFER_GIFT_UNAVAILABLE');
-    const quote=await goodsPricing.quoteGift(goods,{productId:gift.productId,minimumPaidIqd:gift.minimumPaidIqd});
+    const quote=await goodsPricing.quoteGift(goods,{productId:gift.productId,minimumPaidIqd:gift.minimumPaidIqd, ...(Object.prototype.hasOwnProperty.call(gift, 'selectedOptions') ? {selectedOptions: gift.selectedOptions} : {})});
     if(!quote.giftLine||quote.discountMinor<=0||quote.discountMinor!==amount.minorAmount)return fail('OFFER_GIFT_PRICE_CHANGED');
     merchantGift={discountId:snapshot.discountId,line:quote.giftLine};
     operations.push(...quote.conditions);

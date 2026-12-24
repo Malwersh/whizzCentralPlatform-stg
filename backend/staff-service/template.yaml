@@ -10,6 +10,18 @@ Parameters:
     Type: String
     AllowedValues: ["true", "false"]
     Default: "false"
+  OfferTemplateCoverBucket:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])?$'
+  OfferTemplateCatalogEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+  OfferTemplatePublicationEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
   PlatformSessionPolicy:
     Type: String
     Default: VALID_SESSION
@@ -54,6 +66,8 @@ Parameters:
     Type: String
     Default: ''
     AllowedPattern: '^$|^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$'
+Conditions:
+  HasOfferTemplateCoverBucket: !Not [!Equals [!Ref OfferTemplateCoverBucket, '']]
 Resources:
   MerchantOwnershipCompletionNotificationPolicy:
     Type: AWS::IAM::ManagedPolicy
@@ -107,6 +121,10 @@ Resources:
           PLATFORM_ENVIRONMENT: staging
           MERCHANT_OWNERSHIP_EXECUTION_ENABLED: !Ref MerchantOwnershipExecutionEnabled
           MERCHANT_OWNERSHIP_EXECUTION_REQUEST_ID: !Ref MerchantOwnershipExecutionRequestId
+          OFFER_TEMPLATE_COVER_BUCKET: !Ref OfferTemplateCoverBucket
+          OFFER_TEMPLATE_CATALOG_ENABLED: !Ref OfferTemplateCatalogEnabled
+          OFFER_TEMPLATE_PUBLICATION_ENABLED: !Ref OfferTemplatePublicationEnabled
+          OFFER_TEMPLATE_CATALOG_TABLE: staging-MerchantPlatform
           PLATFORM_SESSION_POLICY: !Ref PlatformSessionPolicy
           PLATFORM_WRITE_MODE: !Ref PlatformWriteMode
           PLATFORM_DIRECT_OPERATOR_IDS: !Ref PlatformDirectOperatorIds
@@ -132,6 +150,21 @@ Resources:
         - arn:aws:iam::699561669180:policy/MerchantBranchWalletProvisioning
         - arn:aws:iam::699561669180:policy/StagingDriverInboxEventWrites
         - !Ref MerchantOwnershipCompletionNotificationPolicy
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:ConditionCheckItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/staging-MerchantPlatform'
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['OFFER_TEMPLATE_CATALOG', 'OFFER_TEMPLATE#*', 'OFFER_TEMPLATE_REQUEST#*']
+                'Null':
+                  dynamodb:LeadingKeys: 'false'
+            - !If
+              - HasOfferTemplateCoverBucket
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${OfferTemplateCoverBucket}/offer-template-covers/*'
+              - !Ref AWS::NoValue
         - arn:aws:iam::699561669180:policy/StagingMerchantOwnershipPreflightReadOnly
         - arn:aws:iam::699561669180:policy/StagingMerchantOwnershipApprovalOnly
         - arn:aws:iam::699561669180:policy/CustomerInterfaceCatalogRead362
