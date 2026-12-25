@@ -130,6 +130,8 @@ exports.register = async (event) => {
           deviceId,
           ...(registrationId ? {registrationId} : {}),
           soundEnabled: body.soundEnabled !== false,
+          ...(app === 'merchant' && body.orderMonitoringOnly === true
+            ? {orderMonitoringOnly: true} : {}),
           soundReady: Array.isArray(body.soundReady)?body.soundReady.filter(v=>typeof v==='string'&&/^(custom_[a-f0-9]{64}|[a-z_]{1,40})$/.test(v)).slice(0,30):[],
           orderTrackingVersion: body.orderTrackingVersion===1?1:0,
           // For merchant app we optionally bind the token to a businessId.

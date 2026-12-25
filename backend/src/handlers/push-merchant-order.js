@@ -176,17 +176,30 @@ async function sendMerchantOrder(event, allowedTokens) {
     const branchDevicesByToken = new Map(merchantItems
       .filter(row => row.branchDeviceId)
       .map(row => [row.fcmToken ?? row.token, row]));
+    const personalByToken = new Map(merchantItems
+      .filter(row => !row.branchDeviceId)
+      .map(row => [row.token, row]));
     const groups = [
-      {tokens: tokens.filter(token => !branchDevicesByToken.has(token)), device: false},
-      {tokens: tokens.filter(token => branchDevicesByToken.has(token)), device: true},
+      {tokens: [], device: false, monitoring: true},
+      {tokens: [], device: true, monitoring: true},
+      {tokens: [], device: false, monitoring: false},
+      {tokens: [], device: true, monitoring: false},
     ];
+    for (const token of tokens) {
+      const device = branchDevicesByToken.get(token);
+      const monitoring = action === 'new_order' && (device
+        ? device.orderAlertsEnabled === false
+        : personalByToken.get(token)?.orderMonitoringOnly === true);
+      groups.find(group => group.device === Boolean(device) && group.monitoring === monitoring)
+        .tokens.push(token);
+    }
     const result={responses:[],successCount:0,failureCount:0};
     for(const group of groups){
       if(!group.tokens.length)continue;
       const byFile=new Map();
       for (const token of group.tokens) {
         const row = branchDevicesByToken.get(token);
-        const file = soundPolicy && group.device
+        const file = soundPolicy && group.device && !group.monitoring
           ? soundFile(soundPolicy, 'merchantNewOrder', row.soundEnabled !== false, row.soundReady ?? [])
           : null;
         const key = file ?? '';
@@ -196,7 +209,15 @@ async function sendMerchantOrder(event, allowedTokens) {
       for(const [file,chosen] of byFile){
         const base=group.device?devicePolicy.deviceMessage(multicastMessage,chosen):{...multicastMessage,tokens:chosen};
         if (action === 'new_order') base.data = {...base.data, operationalSound: String(Boolean(file))};
-        const payload=require('../utils/notification-sound-message').applySound(base,file||null,'merchant_orders');
+        const payload = group.monitoring ? {
+          tokens: chosen,
+          data: {...base.data, operationalSound: 'false', orderMonitoringOnly: 'true'},
+          android: {collapseKey: collapseId, priority: 'normal'},
+          apns: {
+            headers: {'apns-priority': '5', 'apns-push-type': 'background', 'apns-collapse-id': collapseId},
+            payload: {aps: {contentAvailable: true}},
+          },
+        } : require('../utils/notification-sound-message').applySound(base,file||null,'merchant_orders');
         const sent=await messaging.sendEachForMulticast(payload);result.responses.push(...sent.responses);result.successCount+=sent.successCount;result.failureCount+=sent.failureCount;
       }
     }

@@ -6,6 +6,19 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
+const devicePolicy = {};
+vm.runInNewContext(
+  fs.readFileSync(path.join(__dirname, '../src/utils/branch-device-push.js'), 'utf8'),
+  {
+    module: devicePolicy,
+    require(name) {
+      if (name === '@aws-sdk/lib-dynamodb') return {};
+      assert.equal(name, 'node:crypto');
+      return require(name);
+    },
+  },
+);
+
 for (const [file, method] of [
   ['push-merchant-order.js', 'sendMerchantOrder'],
   ['push-merchant-order-tokens.js', 'sendMerchantOrderTokens'],
@@ -38,7 +51,7 @@ for (const [file, method] of [
       '../utils/http': require('../src/utils/http'),
       '../utils/branch-device-push': {
         allowed: async () => true,
-        deviceMessage: require('../src/utils/branch-device-push').deviceMessage,
+        deviceMessage: devicePolicy.exports.deviceMessage,
         merchantOrderTargets: async () => ({ownerId: 'owner', items: targets}),
       },
       './notification-sound-policy': {
@@ -102,5 +115,32 @@ for (const [file, method] of [
     }
     assert.deepEqual(silent.flatMap(message => Array.from(message.tokens)).sort(),
       ['personal-only', 'test-device']);
+
+    targets.at(-1).orderMonitoringOnly = true;
+    paired.orderAlertsEnabled = false;
+    paired.soundEnabled = true;
+    await send('new_order', ['test-device', 'personal-only']);
+    const monitoring = messages.slice(-2);
+    assert.deepEqual(monitoring.flatMap(message => Array.from(message.tokens)).sort(),
+      ['personal-only', 'test-device']);
+    for (const message of monitoring) {
+      assert.equal(message.notification, undefined);
+      assert.equal(message.android.notification, undefined);
+      assert.equal(message.apns.headers['apns-push-type'], 'background');
+      assert.equal(message.apns.payload.aps.sound, undefined);
+      assert.equal(message.data.operationalSound, 'false');
+      assert.equal(message.data.orderMonitoringOnly, 'true');
+    }
+    const shared = monitoring.find(message => message.tokens.includes('test-device'));
+    assert.equal(shared.data.audience, 'branch_device');
+    assert.equal(shared.data.subjectId, undefined);
+
+    paired.orderAlertsEnabled = true;
+    await send('new_order', ['test-device', 'personal-only']);
+    const operational = messages.at(-1);
+    assert.deepEqual(Array.from(operational.tokens), ['test-device']);
+    assert.equal(operational.data.audience, 'branch_device');
+    assert.equal(operational.android.notification.channelId, 'merchant_orders_merchant_bell');
+    assert.ok(operational.notification.title);
   });
 }
