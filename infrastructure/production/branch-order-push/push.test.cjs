@@ -153,3 +153,28 @@ test('transient send failure is retried and invalid token clears the matching bi
   assert.equal(g.get(tables.platform,bindingKey(branch,device)),undefined);
   await assert.rejects(g.run(g.order,null,{stream:'staging'}),/INVALID_ORDER_NOTICE_EVENT/);
 });
+
+test('a paired installation in administration receives only an order refresh',async()=>{
+  const f=fixture();
+  assert.equal((await f.register({orderAlertsEnabled:'false'})).status,400);
+  assert.equal((await f.register({orderAlertsEnabled:false})).status,200);
+  assert.deepEqual(await f.run(),{batchItemFailures:[]});
+  const [message]=f.sent;
+  assert.equal(message.data.orderMonitoringOnly,'true');
+  assert.equal(message.data.operationalSound,'false');
+  assert.equal(message.notification,undefined);
+  assert.equal(message.android.notification,undefined);
+  assert.equal(message.apns.headers['apns-push-type'],'background');
+  assert.deepEqual(message.apns.payload.aps,{contentAvailable:true});
+});
+
+test('muting store audio preserves the visible new order notification',async()=>{
+  const f=fixture();
+  assert.equal((await f.register({orderAlertsEnabled:true,soundEnabled:false})).status,200);
+  assert.deepEqual(await f.run(),{batchItemFailures:[]});
+  const [message]=f.sent;
+  assert.ok(message.notification.title);
+  assert.equal(message.data.audience,'branch_device');
+  assert.equal(message.data.operationalSound,'false');
+  assert.equal(message.android.notification.channelId,'merchant_orders_silent');
+});

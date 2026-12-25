@@ -72,9 +72,12 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
       if (existing?.deliveredAt) return;
       throw Error('ORDER_NOTICE_RETRY_PENDING');
     }
+    const monitoring=notice.action==='new_order' && row.orderAlertsEnabled===false;
+    const file=monitoring ? null : soundFile(sound,'merchantNewOrder',row.soundEnabled!==false,row.soundReady??[]);
     const base={
       token:row.fcmToken,notification:{title:notice.title,body:'افتح جهاز الفرع لمتابعة الطلب.'},
-      data:{type:'merchant_order',action:notice.action,businessId:notice.businessId,orderId:notice.orderId,eventId},
+      data:{type:'merchant_order',action:notice.action,businessId:notice.businessId,orderId:notice.orderId,eventId,
+        audience:'branch_device',operationalSound:String(Boolean(file))},
       android:{priority:'high',ttl:noticeAge*1000,notification:{tag:eventId}},
       apns:{headers:{'apns-priority':'10','apns-push-type':'alert','apns-collapse-id':eventId.slice(-48),
         'apns-expiration':String(at+noticeAge)},payload:{aps:{'content-available':1}}},
@@ -82,7 +85,13 @@ function createWorker({db,messaging,stream,now=Date.now,policy=()=>readPolicy(db
     let retry;
     try {
       const sender=await messaging();
-      await sender.send(applySound(base,soundFile(sound,'merchantNewOrder',row.soundEnabled!==false,row.soundReady??[]),'merchant_orders'));
+      await sender.send(monitoring ? {
+        token:base.token,
+        data:{...base.data,orderMonitoringOnly:'true'},
+        android:{priority:'normal',ttl:noticeAge*1000},
+        apns:{headers:{'apns-priority':'5','apns-push-type':'background',
+          'apns-expiration':String(at+noticeAge)},payload:{aps:{contentAvailable:true}}},
+      } : applySound(base,file,'merchant_orders'));
     } catch (error) {
       if (['messaging/registration-token-not-registered','messaging/invalid-registration-token'].includes(error.code)) {
         try {

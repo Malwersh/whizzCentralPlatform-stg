@@ -14,11 +14,12 @@ function createRegistry({db,authorize,policy = () => readPolicy(db,tables.staff)
     if (event.isBase64Encoded || typeof event.body !== 'string' || Buffer.byteLength(event.body)>10000) return respond(400,{code:'INVALID_DEVICE_REQUEST'});
     let input;
     try { input=JSON.parse(event.body); } catch { return respond(400,{code:'INVALID_DEVICE_REQUEST'}); }
-    const fields=['action','businessId','pushToken','platform','soundEnabled','soundReady'];
+    const fields=['action','businessId','pushToken','platform','soundEnabled','soundReady','orderAlertsEnabled'];
     if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k=>!fields.includes(k)) ||
         input.action !== 'register_push' || !id(input.businessId) || typeof input.pushToken !== 'string' ||
         !/^[A-Za-z0-9_:.-]{20,4096}$/.test(input.pushToken) || !['android','ios'].includes(input.platform) ||
-        typeof input.soundEnabled !== 'boolean' || !Array.isArray(input.soundReady) || input.soundReady.length>30 ||
+        typeof input.soundEnabled !== 'boolean' ||
+        (input.orderAlertsEnabled !== undefined && typeof input.orderAlertsEnabled !== 'boolean') || !Array.isArray(input.soundReady) || input.soundReady.length>30 ||
         input.soundReady.some(value=>typeof value!=='string' || !/^(?:custom_[a-f0-9]{64}|[a-z_]{1,40})$/.test(value))) {
       return respond(400,{code:'INVALID_PUSH_TOKEN'});
     }
@@ -32,7 +33,7 @@ function createRegistry({db,authorize,policy = () => readPolicy(db,tables.staff)
       const key=bindingKey(input.businessId,deviceId), hash=digest(input.pushToken), current=await read(db,tables.platform,key);
       const registration={...tokenKey(deviceId),fcmToken:input.pushToken,subjectId:'BRANCH_DEVICE#'+deviceId,
         env:'production',app:'merchant',platform:input.platform,businessId:input.businessId,branchDeviceId:deviceId,
-        branchDeviceVersion:deviceVersion,soundEnabled:input.soundEnabled,soundReady:[...new Set(input.soundReady)],
+        branchDeviceVersion:deviceVersion,orderAlertsEnabled:input.orderAlertsEnabled!==false,soundEnabled:input.soundEnabled,soundReady:[...new Set(input.soundReady)],
         ttl:deviceExpiresAt,updatedAt:new Date(now()).toISOString()};
       const binding={...key,businessId:input.businessId,ownerId:actor.ownerId,deviceId,deviceVersion,tokenHash:hash,
         version:(current?.version??0)+1};
