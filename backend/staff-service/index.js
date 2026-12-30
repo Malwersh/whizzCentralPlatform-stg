@@ -24,7 +24,11 @@ function recent(claims){const age=Math.floor(Date.now()/1000)-claims.auth_time;i
 function guard(person){return {ConditionCheck:{TableName:table,Key:key(person.employeeId),ConditionExpression:'#v = :v AND #s = :active',ExpressionAttributeNames:{'#v':'version','#s':'status'},ExpressionAttributeValues:{':v':person.version,':active':'ACTIVE'}}};}
 function audit(actor,action,before,after,id){return require('./audit-trail').write(table,null,actor,action,before,after,id);}
 async function handler(event){
- if(event?.action==='home_discovery_tick'&&!event.httpMethod&&!event.requestContext)return require('./home-discovery').rebuild({db,table});
+ if(event?.action==='home_discovery_tick'&&!event.httpMethod&&!event.requestContext){
+  const withReturns=table==='staging-PlatformStaff'&&process.env.RECOMMENDATION_RETURN_STATS_ENABLED==='true';
+  const readRecommendationReturns=withReturns?require('./recommendation-return-source').recommendationReturnReader(db):undefined;
+  return require('./home-discovery').rebuild({db,table,readRecommendationReturns});
+ }
  if(event?.action==='commercial_notice_tick'&&!event.httpMethod&&!event.requestContext)return require('./commercial-notices').tick({db});
  if(event?.action==='commercial_notice_due_tick'&&!event.httpMethod&&!event.requestContext&&table==='staging-PlatformStaff'){
   const result=await require('./commercial-notices').tickDue({db,dryRun:event.dryRun===true});
@@ -78,6 +82,11 @@ async function handler(event){
   if(path==='/staff/settings/dispatch-followup'||path.startsWith('/staff/settings/dispatch-followup/'))return response(200,await require('./dispatch-followup').settings({db,table,employee,guard,audit,requirePermission,recent,claims,allowed,enrolled,settingsRoute:require('./operational-settings').route},actor,method,path,input));
   if(path==='/staff/dispatch-reviews'||path.startsWith('/staff/dispatch-reviews/')){const rollout=require('./finance-rollout').createFinanceRollout({db});return response(200,await require('./dispatch-reviews').route({...require('./dispatch-reviews').reviewAccess({db,rollout}),table,employee,guard,audit,enrolled,recent,claims,query:event.queryStringParameters},actor,method,path,input));}
   if(path==='/staff/home-discovery/catalog')return response(200,await require('./home-discovery').route({db,table,guard,audit},actor,method,input));
+  if(path==='/staff/home-layout/recommendations'||path.startsWith('/staff/home-layout/recommendations/')){
+  const withOutcomes=table==='staging-PlatformStaff'&&process.env.RECOMMENDATION_PURCHASE_OUTCOMES_ENABLED==='true';
+  const readRecommendationReturns=withOutcomes?require('./recommendation-return-source').recommendationReturnReader(db):undefined;
+  return response(200,await require('./recommendation-policy').route({db,table,guard,audit,readRecommendationReturns},actor,method,path,method==='GET'?event.queryStringParameters:input));
+ }
   if(path==='/staff/home-layout/interfaces'||path.startsWith('/staff/home-layout/interfaces/'))return response(200,await require('./interface-layout').route({db,table,guard,audit},actor,method,path,input));
   if(path==='/staff/home-layout'||path.startsWith('/staff/home-layout/'))return response(200,await require('./home-layout').route({db,table,guard,audit},actor,method,path,input));
   if(path==='/staff/slideshow'||path.startsWith('/staff/slideshow/'))return response(200,await require('./home-slideshow').route({db,table,guard,audit},actor,method,path,input));

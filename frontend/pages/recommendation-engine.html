@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>محرك التوصيات | وزز</title>
+  <script src="../env.js"></script>
+  <script src="../config.js"></script>
+  <script src="https://sdk.amazonaws.com/js/aws-sdk-2.1544.0.min.js"></script>
+  <script src="../assets/js/auth-utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/amazon-cognito-identity-js@6.3.12/dist/amazon-cognito-identity.min.js"></script>
+  <script src="../auth-service.js"></script>
+  <link rel="stylesheet" href="../styles/recommendation-engine.css">
+  <script defer src="../recommendation-engine.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div><a href="customer-interfaces.html">واجهات تطبيق الزبون</a><h1>محرك التوصيات</h1></div>
+      <button type="button" id="refresh">تحديث</button>
+    </header>
+    <nav aria-label="أقسام محرك التوصيات">
+      <button data-panel="overview" aria-pressed="true">نظرة عامة</button>
+      <button data-panel="sections" aria-pressed="false">الأقسام</button>
+      <button data-panel="ranking" aria-pressed="false">الأوزان والترتيب</button>
+      <button data-panel="versions" aria-pressed="false">الإصدارات</button>
+      <button data-panel="quality" aria-pressed="false">جودة البيانات</button>
+      <button data-panel="ml" aria-pressed="false">جاهزية التعلم الآلي</button>
+    </nav>
+    <p id="message" role="status"></p>
+    <form id="policy">
+      <section id="overview"><h2>حالة التشغيل</h2><p id="live"></p>
+        <label><input id="enabled" type="checkbox"> تفعيل التوصيات في الفروع المحددة في المسودة</label>
+        <label class="field">معرّفات الفروع<textarea id="branches" rows="3"></textarea></label>
+        <div data-metrics class="recommendation-metrics" aria-labelledby="recommendation-metrics-heading">
+          <header><h2 id="recommendation-metrics-heading">أداء التوصيات</h2></header>
+          <div class="metric-filters">
+            <label class="field">الفترة
+              <select id="metrics-days"><option value="7">آخر ٧ أيام</option><option value="1">اليوم</option></select>
+            </label>
+            <label class="field">معرّف الفرع <input id="metrics-branch" maxlength="128" placeholder="جميع الفروع"></label>
+            <button type="button" id="refresh-metrics">عرض النتائج</button>
+          </div>
+          <p id="metrics-status" role="status"></p>
+          <dl id="metrics-cards" hidden>
+            <div><dt>مرات الظهور</dt><dd id="metric-impressions"></dd></div>
+            <div><dt>نقرات التفاصيل</dt><dd id="metric-clicks"></dd></div>
+            <div><dt>إضافات إلى السلة</dt><dd id="metric-cart-adds"></dd></div>
+            <div><dt>إزالات من السلة</dt><dd id="metric-cart-removals"></dd></div>
+            <div><dt>طلبات من التوصيات</dt><dd id="metric-purchases"></dd></div>
+            <div><dt>نسبة النقر بعد الظهور</dt><dd id="metric-ctr"></dd></div>
+          </dl>
+          <dl id="metrics-outcomes" hidden>
+            <div><dt>مكتملة</dt><dd id="metric-completed"></dd></div>
+            <div><dt>ملغاة</dt><dd id="metric-cancelled"></dd></div>
+            <div><dt>ردّ جزئي للصنف</dt><dd id="metric-partially-refunded"></dd></div>
+            <div><dt>ردّ كامل للصنف</dt><dd id="metric-fully-refunded"></dd></div>
+            <div><dt>مكتملة بقي منها صنف موصى به</dt><dd id="metric-net-completed"></dd></div>
+            <div><dt>نتيجة غير متحققة</dt><dd id="metric-unknown-outcomes"></dd></div>
+          </dl>
+          <div id="metrics-breakdown" hidden>
+            <table>
+              <thead><tr><th scope="col">القسم</th><th scope="col">الظهور</th><th scope="col">النقرات</th><th scope="col">إضافات السلة</th><th scope="col">إزالات السلة</th><th scope="col">الطلبات</th><th scope="col">نسبة النقر</th></tr></thead>
+              <tbody id="metrics-sections"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <section id="sections" hidden><h2>أقسام المتجر</h2><div id="choices"></div>
+        <label class="field">حد السعر المناسب بالدينار<input id="max-value" type="number" min="1" max="10000000" required></label>
+      </section>
+      <section id="ranking" hidden><h2>أوزان RuleRanker</h2><div id="weights"></div></section>
+      <section id="versions" hidden><h2>إصدارات النشر</h2><div id="history"></div></section>
+      <section id="quality" hidden><h2>جودة البيانات</h2><p id="coverage"></p></section>
+      <section id="ml" hidden><h2>استراتيجية الترتيب</h2><p>RuleRanker · الإصدار ١</p><p>التدريب والنماذج غير مفعّلة.</p></section>
+      <footer>
+        <button type="submit" id="save" class="primary">حفظ المسودة</button>
+        <button type="button" id="publish">نشر المسودة المحفوظة</button>
+        <button type="button" id="stop" class="danger">إيقاف التوصيات</button>
+      </footer>
+    </form>
+  </main>
+</body>
+</html>

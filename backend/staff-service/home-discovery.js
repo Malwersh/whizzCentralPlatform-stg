@@ -85,11 +85,18 @@ function aggregateProducts(rows,now){
  }return result;
 }
 async function rebuild(ctx,{now=Date.now(),maxPages=200,ordersTable='WizzOrders',branchOnly=false}={}){
+ const readRecommendationReturns=branchOnly?undefined:ctx.readRecommendationReturns;
+ const recommendationPolicy=readRecommendationReturns?await read(ctx,{pk:'HOME_DISCOVERY',sk:'RECOMMENDATIONS#CURRENT'}):null;
+ const published=recommendationPolicy?.published?.policy;
+ const branches=published?.enabled&&published.sections?.some(type=>['popular','trending','picked'].includes(type))
+  ?new Set(published.branches):new Set();
+ const collect=readRecommendationReturns && branches.size>0;
  const before=await read(ctx,STATS),rows=[];let cursor,complete=false;
  for(let n=0;n<maxPages;n++){
-  const page=await ctx.db.send(new ScanCommand({TableName:ordersTable,ConsistentRead:true,Limit:500,ExclusiveStartKey:cursor,ProjectionExpression:'PK,SK,orderId,businessId,branchId,restaurantId,storeId,merchantId,#s,orderStatus,createdAt,isTestOrder,isTest,testMode'+(branchOnly?'':',#items'),ExpressionAttributeNames:{'#s':'status',...(branchOnly?{}:{'#items':'items'})}}));for(const row of page.Items||[]){
+  const page=await ctx.db.send(new ScanCommand({TableName:ordersTable,ConsistentRead:true,Limit:500,ExclusiveStartKey:cursor,ProjectionExpression:'PK,SK,orderId,businessId,branchId,restaurantId,storeId,merchantId,#s,orderStatus,createdAt,isTestOrder,isTest,testMode'+(branchOnly?'':',#items')+(collect?',deliveredAt,completedAt':''),ExpressionAttributeNames:{'#s':'status',...(branchOnly?{}:{'#items':'items'})}}));for(const row of page.Items||[]){
    const items=Array.isArray(row.items)?row.items.filter(Boolean).map(item=>({
     itemId:item.productId||item.product_id||item.dish_id||item.itemId,quantity:item.quantity,
+    ...(collect?{lineId:item.lineId}:{}),
    })):undefined;
    rows.push({...row,items});
   }
@@ -98,9 +105,26 @@ async function rebuild(ctx,{now=Date.now(),maxPages=200,ordersTable='WizzOrders'
  if(!complete)throw fail('Incomplete metrics rebuild.',503);
  const next={...STATS,version:(before?.version||0)+1,asOf:new Date(now).toISOString(),expiresAt:new Date(now+2*3600000).toISOString(),basis:'COMPLETED_STATUS_BY_ORDER_CREATION_DATE_EXCLUDING_FLAGGED_TESTS',counts:aggregate(rows,now)};
  const productCounts=branchOnly?{}:aggregateProducts(rows,now);
- const productSnapshots=Object.entries(productCounts).map(([branch,counts])=>({
-  pk:'HOME_DISCOVERY',sk:'PRODUCTS#'+branch,asOf:next.asOf,expiresAt:next.expiresAt,counts,
+ let recommendations={};
+ if(collect){
+  try{
+   const scope=rows.filter(row=>branches.has(row.businessId||row.branchId||row.restaurantId||row.storeId||row.merchantId));
+   recommendations=await require('./recommendation-order-stats').recommendationOrderStats(scope,now,readRecommendationReturns);
+  }catch(error){
+   console.warn('recommendation_return_evidence_unavailable',error?.name);
+  }
+ }
+ const productBranches=new Set([...Object.keys(productCounts),...Object.keys(recommendations)]);
+ const productSnapshots=[...productBranches].map(branch=>({
+  pk:'HOME_DISCOVERY',sk:'PRODUCTS#'+branch,asOf:next.asOf,expiresAt:next.expiresAt,
+  counts:productCounts[branch]||{},
+  ...(Object.hasOwn(recommendations,branch)?{recommendationOrders:{
+   version:1,timezone:'Asia/Baghdad',counts:recommendations[branch],
+  }}:{}),
  }));
+ for(const item of productSnapshots){
+  if(item.recommendationOrders && Buffer.byteLength(JSON.stringify(item))>350000) delete item.recommendationOrders;
+ }
  if(productSnapshots.some(item=>Buffer.byteLength(JSON.stringify(item))>350000))throw fail('Branch metrics capacity exceeded.',503);
  if(Buffer.byteLength(JSON.stringify(next))>350000)throw fail('Metrics snapshot capacity exceeded.',503);
  for(const item of productSnapshots){

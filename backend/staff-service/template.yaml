@@ -2,6 +2,14 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: Staging employee permissions and audited role changes
 Parameters:
+  RecommendationPurchaseOutcomesEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+  RecommendationReturnStatsEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
   MultiBranchCampaignsEnabled:
     Type: String
     Default: 'false'
@@ -67,6 +75,7 @@ Parameters:
     Default: ''
     AllowedPattern: '^$|^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$'
 Conditions:
+  ReadRecommendationPurchaseOutcomes: !Equals [!Ref RecommendationPurchaseOutcomesEnabled, 'true']
   HasOfferTemplateCoverBucket: !Not [!Equals [!Ref OfferTemplateCoverBucket, '']]
 Resources:
   MerchantOwnershipCompletionNotificationPolicy:
@@ -95,6 +104,9 @@ Resources:
           KeyType: HASH
         - AttributeName: sk
           KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: recommendationEventExpiresAt
+        Enabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
@@ -119,12 +131,14 @@ Resources:
       Environment:
         Variables:
           PLATFORM_ENVIRONMENT: staging
-          MERCHANT_OWNERSHIP_EXECUTION_ENABLED: !Ref MerchantOwnershipExecutionEnabled
-          MERCHANT_OWNERSHIP_EXECUTION_REQUEST_ID: !Ref MerchantOwnershipExecutionRequestId
+          RECOMMENDATION_PURCHASE_OUTCOMES_ENABLED: !Ref RecommendationPurchaseOutcomesEnabled
+          RECOMMENDATION_RETURN_STATS_ENABLED: !Ref RecommendationReturnStatsEnabled
           OFFER_TEMPLATE_COVER_BUCKET: !Ref OfferTemplateCoverBucket
           OFFER_TEMPLATE_CATALOG_ENABLED: !Ref OfferTemplateCatalogEnabled
           OFFER_TEMPLATE_PUBLICATION_ENABLED: !Ref OfferTemplatePublicationEnabled
           OFFER_TEMPLATE_CATALOG_TABLE: staging-MerchantPlatform
+          MERCHANT_OWNERSHIP_EXECUTION_ENABLED: !Ref MerchantOwnershipExecutionEnabled
+          MERCHANT_OWNERSHIP_EXECUTION_REQUEST_ID: !Ref MerchantOwnershipExecutionRequestId
           PLATFORM_SESSION_POLICY: !Ref PlatformSessionPolicy
           PLATFORM_WRITE_MODE: !Ref PlatformWriteMode
           PLATFORM_DIRECT_OPERATOR_IDS: !Ref PlatformDirectOperatorIds
@@ -254,7 +268,40 @@ Resources:
               Condition:
                 "Null": {"dynamodb:Attributes": "false"}
                 "ForAllValues:StringEquals":
-                  "dynamodb:Attributes": [PK, SK, orderId, businessId, branchId, restaurantId, storeId, merchantId, status, orderStatus, createdAt, isTestOrder, isTest, testMode]
+                  "dynamodb:Attributes": [PK, SK, orderId, businessId, branchId, restaurantId, storeId, merchantId, status, orderStatus, createdAt, isTestOrder, isTest, testMode, items, deliveredAt, completedAt]
+            - !If
+              - ReadRecommendationPurchaseOutcomes
+              - Sid: RecommendationPurchaseOrderProjection
+                Effect: Allow
+                Action: dynamodb:BatchGetItem
+                Resource: arn:aws:dynamodb:us-east-1:699561669180:table/WizzOrders
+                Condition:
+                  "Null": {"dynamodb:Attributes": "false", "dynamodb:LeadingKeys": "false"}
+                  "ForAllValues:StringEquals":
+                    "dynamodb:Attributes": [PK, SK, storeId, status, orderStatus, createdAt, deliveredAt, completedAt, items]
+                  "ForAllValues:StringLike":
+                    "dynamodb:LeadingKeys": ["ORDER#*"]
+              - !Ref AWS::NoValue
+            - Sid: RecommendationReturnedUnitProjection
+              Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource: arn:aws:dynamodb:us-east-1:699561669180:table/staging-Holds
+              Condition:
+                "Null": {"dynamodb:Attributes": "false", "dynamodb:LeadingKeys": "false"}
+                "ForAllValues:StringEquals":
+                  "dynamodb:Attributes": [orderId, sk, kind, branchId, refunds]
+                "ForAllValues:StringLike":
+                  "dynamodb:LeadingKeys": ["????????-????-????-????-????????????"]
+            - Sid: RecommendationReturnCorrectionProjection
+              Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource: arn:aws:dynamodb:us-east-1:699561669180:table/staging-MerchantPlatform
+              Condition:
+                "Null": {"dynamodb:Attributes": "false", "dynamodb:LeadingKeys": "false"}
+                "ForAllValues:StringEquals":
+                  "dynamodb:Attributes": [pk, sk, kind, branchId, goodsRefundHistory]
+                "ForAllValues:StringLike":
+                  "dynamodb:LeadingKeys": ["MERCHANT_CORRECTIONS#*"]
       Events:
         HomeDiscoveryRefresh:
           Type: Schedule
